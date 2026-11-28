@@ -13,6 +13,15 @@ async function proxyAuthRequest(request: Request, splat: string) {
   }
 
   const incomingUrl = new URL(request.url);
+  const proto =
+    request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() ||
+    incomingUrl.protocol.replace(':', '');
+  const host =
+    request.headers.get('x-forwarded-host')?.split(',')[0]?.trim() ||
+    request.headers.get('host') ||
+    incomingUrl.host;
+  const publicOrigin = `${proto}://${host}`;
+
   const targetPath = splat ? `/${splat.replace(/^\/+/, '')}` : '';
   const targetUrl = new URL(`${authBaseUrl}${targetPath}${incomingUrl.search}`);
 
@@ -22,13 +31,18 @@ async function proxyAuthRequest(request: Request, splat: string) {
     if (
       lower === 'host' ||
       lower === 'connection' ||
-      lower === 'content-length'
+      lower === 'content-length' ||
+      lower === 'x-forwarded-host' ||
+      lower === 'x-forwarded-proto' ||
+      lower === 'x-forwarded-for' ||
+      lower === 'forwarded' ||
+      lower.startsWith('x-vercel-')
     ) {
       continue;
     }
     forwardHeaders.set(key, value);
   }
-  forwardHeaders.set('origin', incomingUrl.origin);
+  forwardHeaders.set('origin', publicOrigin);
 
   const method = request.method.toUpperCase();
   const body =
