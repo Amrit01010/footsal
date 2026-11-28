@@ -18,6 +18,8 @@ import { Route as ProtectedAppBookingsRouteImport } from './routes/_protected/ap
 import { Route as ProtectedAppCustomersRouteImport } from './routes/_protected/app/customers'
 import { Route as ProtectedAppDashboardRouteImport } from './routes/_protected/app/dashboard'
 import { Route as ProtectedAppTrashRouteImport } from './routes/_protected/app/trash'
+import { Route as ApiAdminBookingsRouteImport } from './routes/api/admin/bookings'
+import { Route as ApiAdminDashboardRouteImport } from './routes/api/admin/dashboard'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ProtectedAppSettingsIndexRouteImport } from './routes/_protected/app/settings/index'
 import { Route as ProtectedAppSettingsLogsRouteImport } from './routes/_protected/app/settings/logs'
@@ -66,6 +68,16 @@ const ProtectedAppTrashRoute = ProtectedAppTrashRouteImport.update({
   path: '/app/trash',
   getParentRoute: () => ProtectedRoute,
 } as any)
+const ApiAdminBookingsRoute = ApiAdminBookingsRouteImport.update({
+  id: '/api/admin/bookings',
+  path: '/api/admin/bookings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdminDashboardRoute = ApiAdminDashboardRouteImport.update({
+  id: '/api/admin/dashboard',
+  path: '/api/admin/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -93,6 +105,8 @@ export interface FileRoutesByFullPath {
   '/app/customers': typeof ProtectedAppCustomersRoute
   '/app/dashboard': typeof ProtectedAppDashboardRoute
   '/app/trash': typeof ProtectedAppTrashRoute
+  '/api/admin/bookings': typeof ApiAdminBookingsRoute
+  '/api/admin/dashboard': typeof ApiAdminDashboardRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/app/settings/logs': typeof ProtectedAppSettingsLogsRoute
   '/app/settings/': typeof ProtectedAppSettingsIndexRoute
@@ -106,6 +120,8 @@ export interface FileRoutesByTo {
   '/app/customers': typeof ProtectedAppCustomersRoute
   '/app/dashboard': typeof ProtectedAppDashboardRoute
   '/app/trash': typeof ProtectedAppTrashRoute
+  '/api/admin/bookings': typeof ApiAdminBookingsRoute
+  '/api/admin/dashboard': typeof ApiAdminDashboardRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/app/settings/logs': typeof ProtectedAppSettingsLogsRoute
   '/app/settings': typeof ProtectedAppSettingsIndexRoute
@@ -121,6 +137,8 @@ export interface FileRoutesById {
   '/_protected/app/customers': typeof ProtectedAppCustomersRoute
   '/_protected/app/dashboard': typeof ProtectedAppDashboardRoute
   '/_protected/app/trash': typeof ProtectedAppTrashRoute
+  '/api/admin/bookings': typeof ApiAdminBookingsRoute
+  '/api/admin/dashboard': typeof ApiAdminDashboardRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/_protected/app/settings/logs': typeof ProtectedAppSettingsLogsRoute
   '/_protected/app/settings/': typeof ProtectedAppSettingsIndexRoute
@@ -136,6 +154,8 @@ export interface FileRouteTypes {
     | '/app/customers'
     | '/app/dashboard'
     | '/app/trash'
+    | '/api/admin/bookings'
+    | '/api/admin/dashboard'
     | '/api/auth/$'
     | '/app/settings/logs'
     | '/app/settings/'
@@ -149,6 +169,8 @@ export interface FileRouteTypes {
     | '/app/customers'
     | '/app/dashboard'
     | '/app/trash'
+    | '/api/admin/bookings'
+    | '/api/admin/dashboard'
     | '/api/auth/$'
     | '/app/settings/logs'
     | '/app/settings'
@@ -163,6 +185,8 @@ export interface FileRouteTypes {
     | '/_protected/app/customers'
     | '/_protected/app/dashboard'
     | '/_protected/app/trash'
+    | '/api/admin/bookings'
+    | '/api/admin/dashboard'
     | '/api/auth/$'
     | '/_protected/app/settings/logs'
     | '/_protected/app/settings/'
@@ -174,6 +198,8 @@ export interface RootRouteChildren {
   BookRoute: typeof BookRoute
   AuthLoginRoute: typeof AuthLoginRoute
   ApiHealthRoute: typeof ApiHealthRoute
+  ApiAdminBookingsRoute: typeof ApiAdminBookingsRoute
+  ApiAdminDashboardRoute: typeof ApiAdminDashboardRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
@@ -242,6 +268,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedAppTrashRouteImport
       parentRoute: typeof ProtectedRoute
     }
+    '/api/admin/bookings': {
+      id: '/api/admin/bookings'
+      path: '/api/admin/bookings'
+      fullPath: '/api/admin/bookings'
+      preLoaderRoute: typeof ApiAdminBookingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/admin/dashboard': {
+      id: '/api/admin/dashboard'
+      path: '/api/admin/dashboard'
+      fullPath: '/api/admin/dashboard'
+      preLoaderRoute: typeof ApiAdminDashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -294,6 +334,8 @@ const rootRouteChildren: RootRouteChildren = {
   BookRoute: BookRoute,
   AuthLoginRoute: AuthLoginRoute,
   ApiHealthRoute: ApiHealthRoute,
+  ApiAdminBookingsRoute: ApiAdminBookingsRoute,
+  ApiAdminDashboardRoute: ApiAdminDashboardRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport

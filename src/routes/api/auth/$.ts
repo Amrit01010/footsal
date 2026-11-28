@@ -32,6 +32,12 @@ async function proxyAuthRequest(request: Request, splat: string) {
       lower === 'host' ||
       lower === 'connection' ||
       lower === 'content-length' ||
+      lower === 'transfer-encoding' ||
+      lower === 'keep-alive' ||
+      lower === 'te' ||
+      lower === 'trailer' ||
+      lower === 'upgrade' ||
+      lower === 'proxy-connection' ||
       lower === 'x-forwarded-host' ||
       lower === 'x-forwarded-proto' ||
       lower === 'x-forwarded-for' ||
