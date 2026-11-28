@@ -29,6 +29,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
   const [emailError, setEmailError] = useState<string | undefined>(undefined);
   const [passwordError, setPasswordError] = useState<string | undefined>(
@@ -110,7 +111,7 @@ export function LoginPage() {
   };
 
   const handleGoogleLogin = async () => {
-    setIsLoading(true);
+    setIsGoogleLoading(true);
     try {
       const { error } = await authClient.signIn.social({
         provider: 'google',
@@ -130,7 +131,7 @@ export function LoginPage() {
         uniqueID: 'auth-google-error',
       });
     } finally {
-      setIsLoading(false);
+      setIsGoogleLoading(false);
     }
   };
 
@@ -302,6 +303,7 @@ export function LoginPage() {
               variant="primary"
               size="lg"
               isLoading={isLoading}
+              isDisabled={isGoogleLoading}
               onClick={handleSubmit}
             />
 
@@ -311,7 +313,8 @@ export function LoginPage() {
               label="Continue with Google"
               variant="secondary"
               size="lg"
-              isLoading={isLoading}
+              isLoading={isGoogleLoading}
+              isDisabled={isLoading}
               onClick={handleGoogleLogin}
             />
 
