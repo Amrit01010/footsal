@@ -5,8 +5,10 @@ import { Button } from '@astryxdesign/core/Button';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Link } from '@astryxdesign/core/Link';
 import { Heading, Text } from '@astryxdesign/core/Text';
+import { Theme } from '@astryxdesign/core/theme';
 import { VStack } from '@astryxdesign/core/VStack';
 import heroPlayerImg from '../../src/assets/hero-player.webp';
+import { defaultThemeSlug, themes } from '../../src/astryx-themes';
 
 const DEFAULT_OPEN_HOURS = [14, 16, 19, 20, 21];
 
@@ -25,13 +27,14 @@ export function LandingPage({ openHours }: LandingPageProps) {
   );
 
   return (
-    <VStack
-      as="main"
-      minHeight="100dvh"
-      width="100%"
-      vAlign="between"
-      className="relative isolate overflow-hidden bg-neutral-950 text-stone-100"
-    >
+    <Theme theme={themes[defaultThemeSlug]} mode="dark">
+      <VStack
+        as="main"
+        minHeight="100dvh"
+        width="100%"
+        vAlign="between"
+        className="relative isolate overflow-hidden bg-neutral-950 text-stone-100"
+      >
       <picture className="pointer-events-none absolute inset-0 -z-20 h-full w-full">
         <img
           src={heroPlayerImg}
@@ -111,7 +114,7 @@ export function LandingPage({ openHours }: LandingPageProps) {
           href="/book"
           variant="primary"
           size="lg"
-          className="mt-2 border-orange-600 bg-orange-600 px-6 text-white hover:border-orange-500 hover:bg-orange-500"
+          className="mt-2 px-6"
         />
       </VStack>
 
@@ -160,6 +163,7 @@ export function LandingPage({ openHours }: LandingPageProps) {
           {`Book ${formatSlot(selectedHour)}`}
         </Link>
       </HStack>
-    </VStack>
+      </VStack>
+    </Theme>
   );
 }
