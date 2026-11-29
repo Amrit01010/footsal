@@ -11,7 +11,6 @@ import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { getAuditLogs, type AuditLogRecord } from '../../src/lib/admin-server';
-import { AdminShell } from './admin-shell';
 
 type LogRow = Record<string, unknown> & AuditLogRecord;
 
@@ -38,7 +37,7 @@ export interface AdminLogsPageProps {
 }
 
 export function AdminLogsPage({
-  userEmail,
+  userEmail: _userEmail,
   initialLogs,
   initialTotalCount,
   initialLimit = 20,
@@ -102,12 +101,7 @@ export function AdminLogsPage({
   ];
 
   return (
-    <AdminShell
-      userEmail={userEmail}
-      activeSection="logs"
-      title="Activity log"
-      subtitle="Immutable record of sensitive actions retained for 2 days."
-    >
+    <>
       <Card padding={0} width="100%" className="fc-stat-card">
         <VStack isScrollable width="100%">
           <Table<LogRow>
@@ -144,6 +138,6 @@ export function AdminLogsPage({
           ))}
         </HStack>
       </HStack>
-    </AdminShell>
+    </>
   );
 }

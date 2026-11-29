@@ -17,6 +17,25 @@ import {
 import { getOrSetCache, invalidateCache } from './cache';
 import { sql } from './db';
 import { ensureServerEnv } from './env';
+import {
+  getTodayIsoDate,
+  normalizeMembershipPhone,
+  type MembershipHourLedgerRecord,
+  type MembershipPaymentMethod,
+  type MembershipPaymentRecord,
+  type MembershipPaymentStatus,
+  type MembershipPlanRecord,
+  type MembershipRecord,
+} from './membership-helpers';
+
+export type {
+  MembershipHourLedgerRecord,
+  MembershipPaymentMethod,
+  MembershipPaymentRecord,
+  MembershipPaymentStatus,
+  MembershipPlanRecord,
+  MembershipRecord,
+} from './membership-helpers';
 
 export type {
   BlockedSlotRecord,
@@ -168,7 +187,7 @@ async function recordAuditLog(
   targetId: string,
   details: string,
 ) {
-  invalidateCache('pricing:', 'public:avail:');
+  invalidateCache('pricing:', 'public:avail:', 'cust-search:');
   await sql`DELETE FROM audit_log WHERE created_at < NOW() - INTERVAL '2 days'`;
   await sql`
     INSERT INTO audit_log (actor_email, action, target_type, target_id, details)
@@ -206,9 +225,24 @@ async function dispatchReminderWebhook(
   }
 }
 
+function readSideNavCollapsedCookie(cookieHeader: string): boolean {
+  for (const part of cookieHeader.split(';')) {
+    const [rawKey, ...rest] = part.trim().split('=');
+    if (rawKey === 'fc_admin_sidenav_collapsed') {
+      return rest.join('=') === '1';
+    }
+  }
+  return false;
+}
+
 export const requireAdminSession = createServerFn({ method: 'GET' }).handler(
-  async (): Promise<AdminSessionResult> => {
-    return fetchServerSession();
+  async (): Promise<AdminSessionResult & { sideNavCollapsed: boolean }> => {
+    const session = await fetchServerSession();
+    const cookieHeader = getRequestHeaders().get('cookie') ?? '';
+    return {
+      ...session,
+      sideNavCollapsed: readSideNavCollapsedCookie(cookieHeader),
+    };
   },
 );
 
@@ -357,6 +391,8 @@ export const getBookingsByDate = createServerFn({ method: 'GET' })
         amount_paid,
         payment_remark,
         series_id,
+        membership_id,
+        membership_hours_used,
         confirmed_reminder_sent_at::text AS confirmed_reminder_sent_at,
         pregame_reminder_sent_at::text AS pregame_reminder_sent_at
       FROM booking
@@ -600,6 +636,227 @@ export const saveCourtSettings = createServerFn({ method: 'POST' })
     };
   });
 
+export interface CustomerQuickMatch {
+  name: string;
+  phone: string;
+  has_active_membership: boolean;
+  membership_hours_remaining: number | null;
+}
+
+export const searchCustomersForBooking = createServerFn({ method: 'GET' })
+  .validator((input: { query: string }) => input)
+  .handler(async ({ data }): Promise<CustomerQuickMatch[]> => {
+    await assertAdmin();
+    const q = data.query.trim();
+    if (q.length < 2) return [];
+
+    return getOrSetCache(`cust-search:${q.toLowerCase()}`, 30_000, async () => {
+      const pattern = `%${q}%`;
+      const todayIso = getTodayIsoDate();
+
+      const rows = await sql`
+        WITH candidates AS (
+          SELECT
+            phone,
+            MAX(member_name) AS name,
+            BOOL_OR(expiry_date >= ${todayIso}::date AND hours_remaining > 0) AS has_active_membership,
+            MAX(CASE WHEN expiry_date >= ${todayIso}::date THEN hours_remaining ELSE NULL END)::int AS membership_hours_remaining
+          FROM membership
+          WHERE phone != ''
+            AND (member_name ILIKE ${pattern} OR phone ILIKE ${pattern})
+          GROUP BY phone
+
+          UNION ALL
+
+          SELECT
+            phone,
+            name,
+            FALSE AS has_active_membership,
+            NULL::int AS membership_hours_remaining
+          FROM customer_profile
+          WHERE phone != ''
+            AND (name ILIKE ${pattern} OR phone ILIKE ${pattern})
+
+          UNION ALL
+
+          SELECT
+            customer_phone AS phone,
+            MAX(customer_name) AS name,
+            FALSE AS has_active_membership,
+            NULL::int AS membership_hours_remaining
+          FROM booking
+          WHERE deleted_at IS NULL
+            AND customer_phone != ''
+            AND (customer_name ILIKE ${pattern} OR customer_phone ILIKE ${pattern})
+          GROUP BY customer_phone
+        )
+        SELECT
+          phone,
+          MAX(NULLIF(name, '')) AS name,
+          BOOL_OR(has_active_membership) AS has_active_membership,
+          MAX(membership_hours_remaining)::int AS membership_hours_remaining
+        FROM candidates
+        GROUP BY phone
+        HAVING MAX(NULLIF(name, '')) IS NOT NULL
+        ORDER BY BOOL_OR(has_active_membership) DESC, MAX(NULLIF(name, '')) ASC
+        LIMIT 20
+      `;
+
+      return rows as CustomerQuickMatch[];
+    });
+  });
+
+export const lookupActiveMembershipByPhone = createServerFn({ method: 'GET' })
+  .validator((input: { phone: string }) => input)
+  .handler(async ({ data }): Promise<MembershipRecord | null> => {
+    await assertAdmin();
+    const phone = normalizeMembershipPhone(data.phone);
+    if (!phone) return null;
+    const todayIso = getTodayIsoDate();
+    const rows = await sql`
+      SELECT
+        id,
+        member_name,
+        contact_person,
+        phone,
+        plan_id,
+        plan_name,
+        plan_price_npr,
+        plan_included_hours,
+        plan_validity_days,
+        start_date::text AS start_date,
+        expiry_date::text AS expiry_date,
+        hours_remaining,
+        payment_status,
+        created_at::text AS created_at,
+        updated_at::text AS updated_at
+      FROM membership
+      WHERE phone = ${phone}
+        AND expiry_date >= ${todayIso}::date
+      ORDER BY hours_remaining DESC, expiry_date ASC, id DESC
+      LIMIT 1
+    `;
+    return (rows[0] as MembershipRecord | undefined) ?? null;
+  });
+
+async function deductMembershipHoursForBooking(params: {
+  membershipId: number;
+  bookingId: number;
+  bookingDate: string;
+  hours: number;
+  note: string;
+  recordedBy: string;
+}): Promise<number> {
+  const { membershipId, bookingId, bookingDate, hours, note, recordedBy } =
+    params;
+  if (hours <= 0) return 0;
+
+  const todayIso = getTodayIsoDate();
+  const memberRows = (await sql`
+    SELECT id, expiry_date::text AS expiry_date, hours_remaining
+    FROM membership
+    WHERE id = ${membershipId}
+    LIMIT 1
+  `) as { id: number; expiry_date: string; hours_remaining: number }[];
+  const member = memberRows[0];
+  if (!member) {
+    throw new Error('Linked membership was not found.');
+  }
+  if (member.expiry_date < todayIso || member.expiry_date < bookingDate) {
+    throw new Error(
+      `Membership expired on ${member.expiry_date} and cannot be used.`,
+    );
+  }
+
+  const updatedRows = (await sql`
+    UPDATE membership
+    SET
+      hours_remaining = hours_remaining - ${hours},
+      updated_at = NOW()
+    WHERE id = ${membershipId}
+      AND expiry_date >= ${todayIso}::date
+      AND expiry_date >= ${bookingDate}::date
+      AND hours_remaining >= ${hours}
+    RETURNING hours_remaining
+  `) as { hours_remaining: number }[];
+
+  if (updatedRows.length === 0) {
+    throw new Error(
+      `Not enough membership hours remaining (needs ${hours} hrs, ${member.hours_remaining} hrs left).`,
+    );
+  }
+
+  const balanceAfter = updatedRows[0].hours_remaining;
+  await sql`
+    INSERT INTO membership_hour_ledger (
+      membership_id,
+      booking_id,
+      delta_hours,
+      balance_after,
+      event_type,
+      note,
+      recorded_by
+    )
+    VALUES (
+      ${membershipId},
+      ${bookingId},
+      ${-hours},
+      ${balanceAfter},
+      'used',
+      ${note},
+      ${recordedBy}
+    )
+  `;
+
+  return balanceAfter;
+}
+
+async function returnMembershipHoursForBooking(params: {
+  membershipId: number;
+  bookingId: number;
+  hours: number;
+  note: string;
+  recordedBy: string;
+}): Promise<number | null> {
+  const { membershipId, bookingId, hours, note, recordedBy } = params;
+  if (hours <= 0) return null;
+
+  const updatedRows = (await sql`
+    UPDATE membership
+    SET
+      hours_remaining = hours_remaining + ${hours},
+      updated_at = NOW()
+    WHERE id = ${membershipId}
+    RETURNING hours_remaining
+  `) as { hours_remaining: number }[];
+
+  if (updatedRows.length === 0) return null;
+
+  const balanceAfter = updatedRows[0].hours_remaining;
+  await sql`
+    INSERT INTO membership_hour_ledger (
+      membership_id,
+      booking_id,
+      delta_hours,
+      balance_after,
+      event_type,
+      note,
+      recorded_by
+    )
+    VALUES (
+      ${membershipId},
+      ${bookingId},
+      ${hours},
+      ${balanceAfter},
+      'returned',
+      ${note},
+      ${recordedBy}
+    )
+  `;
+
+  return balanceAfter;
+}
+
 export const createBooking = createServerFn({ method: 'POST' })
   .validator(
     (input: {
@@ -617,19 +874,24 @@ export const createBooking = createServerFn({ method: 'POST' })
       amount_paid?: number;
       repeat_weeks?: number;
       repeat_dates?: string[];
+      membership_id?: number;
+      use_membership_hours?: boolean;
     }) => input,
   )
   .handler(async ({ data }) => {
     const user = await assertAdmin();
-    const refErr = validatePaymentReference(
-      data.payment_method,
-      data.payment_reference,
-    );
-    if (refErr) {
-      throw new Error(refErr);
+    const useMembership = Boolean(data.use_membership_hours && data.membership_id);
+    if (!useMembership) {
+      const refErr = validatePaymentReference(
+        data.payment_method,
+        data.payment_reference,
+      );
+      if (refErr) {
+        throw new Error(refErr);
+      }
     }
     const trimmedReference =
-      data.payment_method === 'cash'
+      useMembership || data.payment_method === 'cash'
         ? null
         : (data.payment_reference ?? '').trim() || null;
     const customDates = Array.from(
@@ -687,21 +949,57 @@ export const createBooking = createServerFn({ method: 'POST' })
       }
     }
 
+    const hoursPerBooking = Math.max(1, data.end_hour - data.start_hour);
+    const totalMembershipHours = useMembership ? hoursPerBooking : 0;
+
+    if (useMembership && data.membership_id) {
+      const memberRows = (await sql`
+        SELECT id, expiry_date::text AS expiry_date, hours_remaining
+        FROM membership
+        WHERE id = ${data.membership_id}
+        LIMIT 1
+      `) as { id: number; expiry_date: string; hours_remaining: number }[];
+      const member = memberRows[0];
+      if (!member) {
+        throw new Error('Selected membership was not found.');
+      }
+      const maxTargetDate = targetDates[targetDates.length - 1] ?? todayIso;
+      if (member.expiry_date < todayIso || member.expiry_date < maxTargetDate) {
+        throw new Error(
+          `Membership expires on ${member.expiry_date} and cannot cover bookings after that date.`,
+        );
+      }
+      const totalNeeded = hoursPerBooking * targetDates.length;
+      if (data.status === 'confirmed' && member.hours_remaining < totalNeeded) {
+        throw new Error(
+          `Not enough membership hours remaining (needs ${totalNeeded} hrs for ${targetDates.length} booking${targetDates.length > 1 ? 's' : ''}, ${member.hours_remaining} hrs left).`,
+        );
+      }
+    }
+
     const { pricing } = await getPricingConfig();
-    const total =
-      data.amount_total ??
-      calculateBookingPrice({
-        courtName: data.court_name,
-        startHour: data.start_hour,
-        endHour: data.end_hour,
-        pricing,
-      });
-    const paid =
-      data.payment_status === 'paid'
+    const total = useMembership
+      ? 0
+      : (data.amount_total ??
+        calculateBookingPrice({
+          courtName: data.court_name,
+          startHour: data.start_hour,
+          endHour: data.end_hour,
+          pricing,
+        }));
+    const paid = useMembership
+      ? 0
+      : data.payment_status === 'paid'
         ? total
         : data.payment_status === 'unpaid'
           ? 0
           : Math.min(total, Math.max(0, data.amount_paid ?? 0));
+    const effectivePaymentStatus: PaymentStatus = useMembership
+      ? 'paid'
+      : data.payment_status;
+    const effectivePaymentMethod: PaymentMethod = useMembership
+      ? 'cash'
+      : data.payment_method;
 
     let firstCreated: BookingRecord | null = null;
     for (const targetDate of targetDates) {
@@ -720,6 +1018,8 @@ export const createBooking = createServerFn({ method: 'POST' })
           amount_total,
           amount_paid,
           series_id,
+          membership_id,
+          membership_hours_used,
           confirmed_reminder_sent_at
         )
         VALUES (
@@ -730,12 +1030,14 @@ export const createBooking = createServerFn({ method: 'POST' })
           ${data.start_hour},
           ${data.end_hour},
           ${data.status},
-          ${data.payment_status},
-          ${data.payment_method},
+          ${effectivePaymentStatus},
+          ${effectivePaymentMethod},
           ${trimmedReference},
           ${total},
           ${paid},
           ${seriesId},
+          ${useMembership ? (data.membership_id ?? null) : null},
+          ${totalMembershipHours},
           ${data.status === 'confirmed' ? new Date().toISOString() : null}
         )
         RETURNING
@@ -753,11 +1055,28 @@ export const createBooking = createServerFn({ method: 'POST' })
           amount_paid,
           payment_remark,
           series_id,
+          membership_id,
+          membership_hours_used,
           confirmed_reminder_sent_at::text AS confirmed_reminder_sent_at,
           pregame_reminder_sent_at::text AS pregame_reminder_sent_at
       `;
+      const createdRow = rows[0] as BookingRecord;
+      if (
+        useMembership &&
+        data.membership_id &&
+        createdRow.status === 'confirmed'
+      ) {
+        await deductMembershipHoursForBooking({
+          membershipId: data.membership_id,
+          bookingId: createdRow.id,
+          bookingDate: createdRow.booking_date,
+          hours: hoursPerBooking,
+          note: `${data.court_name} on ${createdRow.booking_date} (${formatHourRange(data.start_hour, data.end_hour)})`,
+          recordedBy: user.email,
+        });
+      }
       if (!firstCreated) {
-        firstCreated = rows[0] as BookingRecord;
+        firstCreated = createdRow;
       }
     }
 
@@ -782,6 +1101,50 @@ export const updateBookingStatus = createServerFn({ method: 'POST' })
   .validator((input: { id: number; status: BookingStatus }) => input)
   .handler(async ({ data }) => {
     const user = await assertAdmin();
+
+    const prevRows = (await sql`
+      SELECT
+        id,
+        status,
+        court_name,
+        booking_date::text AS booking_date,
+        start_hour,
+        end_hour,
+        membership_id,
+        membership_hours_used
+      FROM booking
+      WHERE id = ${data.id} AND deleted_at IS NULL
+      LIMIT 1
+    `) as {
+      id: number;
+      status: BookingStatus;
+      court_name: string;
+      booking_date: string;
+      start_hour: number;
+      end_hour: number;
+      membership_id: number | null;
+      membership_hours_used: number;
+    }[];
+    const prev = prevRows[0];
+    if (!prev) {
+      throw new Error('Booking not found.');
+    }
+
+    if (
+      prev.status !== 'confirmed' &&
+      data.status === 'confirmed' &&
+      prev.membership_id &&
+      prev.membership_hours_used > 0
+    ) {
+      await deductMembershipHoursForBooking({
+        membershipId: prev.membership_id,
+        bookingId: prev.id,
+        bookingDate: prev.booking_date,
+        hours: prev.membership_hours_used,
+        note: `Confirmed ${prev.court_name} on ${prev.booking_date} (${formatHourRange(prev.start_hour, prev.end_hour)})`,
+        recordedBy: user.email,
+      });
+    }
 
     const rows = await sql`
       UPDATE booking
@@ -808,11 +1171,29 @@ export const updateBookingStatus = createServerFn({ method: 'POST' })
         amount_total,
         amount_paid,
         payment_remark,
+        series_id,
+        membership_id,
+        membership_hours_used,
         confirmed_reminder_sent_at::text AS confirmed_reminder_sent_at,
         pregame_reminder_sent_at::text AS pregame_reminder_sent_at
     `;
 
     const updated = rows[0] as BookingRecord;
+    if (
+      prev.status === 'confirmed' &&
+      updated.status !== 'confirmed' &&
+      prev.membership_id &&
+      prev.membership_hours_used > 0
+    ) {
+      await returnMembershipHoursForBooking({
+        membershipId: prev.membership_id,
+        bookingId: prev.id,
+        hours: prev.membership_hours_used,
+        note: `Returned (${updated.status}): ${prev.court_name} on ${prev.booking_date} (${formatHourRange(prev.start_hour, prev.end_hour)})`,
+        recordedBy: user.email,
+      });
+    }
+
     if (updated) {
       if (updated.status === 'confirmed') {
         await dispatchReminderWebhook(updated, 'confirmed');
@@ -982,18 +1363,45 @@ export const deleteBooking = createServerFn({ method: 'POST' })
         deleted_by = ${user.email},
         payment_remark = COALESCE(NULLIF(${trimmedRemark}, ''), payment_remark)
       WHERE id = ${data.id} AND deleted_at IS NULL
-      RETURNING id, court_name, customer_name, booking_date::text AS booking_date
+      RETURNING
+        id,
+        status,
+        court_name,
+        customer_name,
+        booking_date::text AS booking_date,
+        start_hour,
+        end_hour,
+        membership_id,
+        membership_hours_used
     `;
     const deleted = rows[0] as
       | {
           id: number;
+          status: BookingStatus;
           court_name: string;
           customer_name: string;
           booking_date: string;
+          start_hour: number;
+          end_hour: number;
+          membership_id: number | null;
+          membership_hours_used: number;
         }
       | undefined;
 
     if (deleted) {
+      if (
+        deleted.status === 'confirmed' &&
+        deleted.membership_id &&
+        deleted.membership_hours_used > 0
+      ) {
+        await returnMembershipHoursForBooking({
+          membershipId: deleted.membership_id,
+          bookingId: deleted.id,
+          hours: deleted.membership_hours_used,
+          note: `Returned (moved to trash): ${deleted.court_name} on ${deleted.booking_date} (${formatHourRange(deleted.start_hour, deleted.end_hour)})`,
+          recordedBy: user.email,
+        });
+      }
       await recordAuditLog(
         user.email,
         'booking.soft_deleted',
@@ -1044,6 +1452,46 @@ export const restoreBooking = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const user = await assertAdmin();
 
+    const prevRows = (await sql`
+      SELECT
+        id,
+        status,
+        court_name,
+        booking_date::text AS booking_date,
+        start_hour,
+        end_hour,
+        membership_id,
+        membership_hours_used
+      FROM booking
+      WHERE id = ${data.id} AND deleted_at IS NOT NULL
+      LIMIT 1
+    `) as {
+      id: number;
+      status: BookingStatus;
+      court_name: string;
+      booking_date: string;
+      start_hour: number;
+      end_hour: number;
+      membership_id: number | null;
+      membership_hours_used: number;
+    }[];
+    const prev = prevRows[0];
+    if (
+      prev &&
+      prev.status === 'confirmed' &&
+      prev.membership_id &&
+      prev.membership_hours_used > 0
+    ) {
+      await deductMembershipHoursForBooking({
+        membershipId: prev.membership_id,
+        bookingId: prev.id,
+        bookingDate: prev.booking_date,
+        hours: prev.membership_hours_used,
+        note: `Restored ${prev.court_name} on ${prev.booking_date} (${formatHourRange(prev.start_hour, prev.end_hour)})`,
+        recordedBy: user.email,
+      });
+    }
+
     const rows = await sql`
       UPDATE booking
       SET deleted_at = NULL, deleted_by = NULL
@@ -1061,7 +1509,9 @@ export const restoreBooking = createServerFn({ method: 'POST' })
         payment_method,
         payment_reference,
         amount_total,
-        amount_paid
+        amount_paid,
+        membership_id,
+        membership_hours_used
     `;
     const restored = rows[0] as BookingRecord | undefined;
 
@@ -1315,3 +1765,656 @@ export const saveCustomerProfile = createServerFn({ method: 'POST' })
       private_note: string;
     };
   });
+
+function validatePlanInput(input: {
+  name: string;
+  price_npr: number;
+  included_hours: number;
+  validity_days: number;
+}) {
+  const name = input.name.trim();
+  if (!name) {
+    throw new Error('Plan name is required.');
+  }
+  const priceNpr = Math.round(input.price_npr);
+  const includedHours = Math.round(input.included_hours);
+  const validityDays = Math.round(input.validity_days);
+  if (!Number.isFinite(priceNpr) || priceNpr < 0) {
+    throw new Error('Price must be 0 or greater.');
+  }
+  if (!Number.isFinite(includedHours) || includedHours <= 0) {
+    throw new Error('Included hours must be greater than 0.');
+  }
+  if (!Number.isFinite(validityDays) || validityDays <= 0) {
+    throw new Error('Validity days must be greater than 0.');
+  }
+  return { name, priceNpr, includedHours, validityDays };
+}
+
+export const getMembershipPlans = createServerFn({ method: 'GET' }).handler(
+  async (): Promise<MembershipPlanRecord[]> => {
+    await assertAdmin();
+    const rows = await sql`
+      SELECT
+        id,
+        name,
+        price_npr,
+        included_hours,
+        validity_days,
+        is_active,
+        created_at::text AS created_at,
+        updated_at::text AS updated_at
+      FROM membership_plan
+      ORDER BY is_active DESC, id ASC
+    `;
+    return rows as MembershipPlanRecord[];
+  },
+);
+
+export const createMembershipPlan = createServerFn({ method: 'POST' })
+  .validator(
+    (input: {
+      name: string;
+      price_npr: number;
+      included_hours: number;
+      validity_days: number;
+      is_active?: boolean;
+    }) => input,
+  )
+  .handler(async ({ data }): Promise<MembershipPlanRecord> => {
+    const user = await assertAdmin();
+    const { name, priceNpr, includedHours, validityDays } =
+      validatePlanInput(data);
+    const isActive = data.is_active ?? true;
+
+    const rows = await sql`
+      INSERT INTO membership_plan (name, price_npr, included_hours, validity_days, is_active)
+      VALUES (${name}, ${priceNpr}, ${includedHours}, ${validityDays}, ${isActive})
+      RETURNING
+        id,
+        name,
+        price_npr,
+        included_hours,
+        validity_days,
+        is_active,
+        created_at::text AS created_at,
+        updated_at::text AS updated_at
+    `;
+    const created = rows[0] as MembershipPlanRecord;
+
+    await recordAuditLog(
+      user.email,
+      'membership_plan.created',
+      'membership_plan',
+      String(created.id),
+      `Created plan "${created.name}" (Rs. ${created.price_npr}, ${created.included_hours}h, ${created.validity_days}d)`,
+    );
+
+    return created;
+  });
+
+export const updateMembershipPlan = createServerFn({ method: 'POST' })
+  .validator(
+    (input: {
+      id: number;
+      name: string;
+      price_npr: number;
+      included_hours: number;
+      validity_days: number;
+      is_active: boolean;
+    }) => input,
+  )
+  .handler(async ({ data }): Promise<MembershipPlanRecord> => {
+    const user = await assertAdmin();
+    const { name, priceNpr, includedHours, validityDays } =
+      validatePlanInput(data);
+
+    const rows = await sql`
+      UPDATE membership_plan
+      SET
+        name = ${name},
+        price_npr = ${priceNpr},
+        included_hours = ${includedHours},
+        validity_days = ${validityDays},
+        is_active = ${data.is_active},
+        updated_at = NOW()
+      WHERE id = ${data.id}
+      RETURNING
+        id,
+        name,
+        price_npr,
+        included_hours,
+        validity_days,
+        is_active,
+        created_at::text AS created_at,
+        updated_at::text AS updated_at
+    `;
+    const updated = rows[0] as MembershipPlanRecord | undefined;
+    if (!updated) {
+      throw new Error('Membership plan not found.');
+    }
+
+    await recordAuditLog(
+      user.email,
+      'membership_plan.updated',
+      'membership_plan',
+      String(updated.id),
+      `Updated plan "${updated.name}" (Rs. ${updated.price_npr}, ${updated.included_hours}h, ${updated.validity_days}d, active=${updated.is_active})`,
+    );
+
+    return updated;
+  });
+
+export const toggleMembershipPlanActive = createServerFn({ method: 'POST' })
+  .validator((input: { id: number; is_active: boolean }) => input)
+  .handler(async ({ data }): Promise<MembershipPlanRecord> => {
+    const user = await assertAdmin();
+    const rows = await sql`
+      UPDATE membership_plan
+      SET is_active = ${data.is_active}, updated_at = NOW()
+      WHERE id = ${data.id}
+      RETURNING
+        id,
+        name,
+        price_npr,
+        included_hours,
+        validity_days,
+        is_active,
+        created_at::text AS created_at,
+        updated_at::text AS updated_at
+    `;
+    const updated = rows[0] as MembershipPlanRecord | undefined;
+    if (!updated) {
+      throw new Error('Membership plan not found.');
+    }
+
+    await recordAuditLog(
+      user.email,
+      'membership_plan.toggled',
+      'membership_plan',
+      String(updated.id),
+      `${updated.is_active ? 'Activated' : 'Deactivated'} plan "${updated.name}"`,
+    );
+
+    return updated;
+  });
+
+function validateMembershipPayment(
+  method: MembershipPaymentMethod,
+  status: MembershipPaymentStatus,
+  reference?: string,
+) {
+  if (method !== 'cash' && method !== 'fonepay' && method !== 'bank') {
+    throw new Error('Invalid payment method.');
+  }
+  const refError = validatePaymentReference(
+    method,
+    reference,
+    status === 'paid',
+  );
+  if (refError) {
+    throw new Error(refError);
+  }
+  const trimmedRef = (reference ?? '').trim();
+  return status === 'paid' && method !== 'cash' ? trimmedRef || null : null;
+}
+
+export const getMemberships = createServerFn({ method: 'GET' }).handler(
+  async (): Promise<MembershipRecord[]> => {
+    await assertAdmin();
+    const rows = await sql`
+      SELECT
+        id,
+        member_name,
+        contact_person,
+        phone,
+        plan_id,
+        plan_name,
+        plan_price_npr,
+        plan_included_hours,
+        plan_validity_days,
+        start_date::text AS start_date,
+        expiry_date::text AS expiry_date,
+        hours_remaining,
+        payment_status,
+        created_at::text AS created_at,
+        updated_at::text AS updated_at
+      FROM membership
+      ORDER BY expiry_date DESC, id DESC
+    `;
+    return rows as MembershipRecord[];
+  },
+);
+
+export const getMembershipDetail = createServerFn({ method: 'GET' })
+  .validator((input: { id: number }) => input)
+  .handler(
+    async ({
+      data,
+    }): Promise<{
+      membership: MembershipRecord;
+      payments: MembershipPaymentRecord[];
+      ledger: MembershipHourLedgerRecord[];
+    }> => {
+      await assertAdmin();
+      const [memberRows, paymentRows, ledgerRows] = await Promise.all([
+        sql`
+          SELECT
+            id,
+            member_name,
+            contact_person,
+            phone,
+            plan_id,
+            plan_name,
+            plan_price_npr,
+            plan_included_hours,
+            plan_validity_days,
+            start_date::text AS start_date,
+            expiry_date::text AS expiry_date,
+            hours_remaining,
+            payment_status,
+            created_at::text AS created_at,
+            updated_at::text AS updated_at
+          FROM membership
+          WHERE id = ${data.id}
+          LIMIT 1
+        `,
+        sql`
+          SELECT
+            id,
+            membership_id,
+            plan_name,
+            amount_npr,
+            payment_method,
+            payment_reference,
+            kind,
+            recorded_by,
+            created_at::text AS created_at
+          FROM membership_payment
+          WHERE membership_id = ${data.id}
+          ORDER BY created_at DESC, id DESC
+        `,
+        sql`
+          SELECT
+            id,
+            membership_id,
+            booking_id,
+            delta_hours,
+            balance_after,
+            event_type,
+            note,
+            recorded_by,
+            created_at::text AS created_at
+          FROM membership_hour_ledger
+          WHERE membership_id = ${data.id}
+          ORDER BY created_at DESC, id DESC
+        `,
+      ]);
+
+      const membership = memberRows[0] as MembershipRecord | undefined;
+      if (!membership) {
+        throw new Error('Membership not found.');
+      }
+
+      return {
+        membership,
+        payments: paymentRows as MembershipPaymentRecord[],
+        ledger: ledgerRows as MembershipHourLedgerRecord[],
+      };
+    },
+  );
+
+export const createMembership = createServerFn({ method: 'POST' })
+  .validator(
+    (input: {
+      member_name: string;
+      contact_person: string;
+      phone: string;
+      plan_id: number;
+      start_date: string;
+      payment_method: MembershipPaymentMethod;
+      payment_status: MembershipPaymentStatus;
+      payment_reference?: string;
+    }) => input,
+  )
+  .handler(async ({ data }): Promise<MembershipRecord> => {
+    const user = await assertAdmin();
+    const memberName = data.member_name.trim();
+    const contactPerson = data.contact_person.trim();
+    const phone = normalizeMembershipPhone(data.phone);
+    if (!memberName) {
+      throw new Error('Player or team name is required.');
+    }
+    if (!phone) {
+      throw new Error('Phone number is required.');
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.start_date)) {
+      throw new Error('Start date must be a valid YYYY-MM-DD date.');
+    }
+    if (data.payment_status !== 'paid' && data.payment_status !== 'unpaid') {
+      throw new Error('Invalid payment status.');
+    }
+    const paymentRef = validateMembershipPayment(
+      data.payment_method,
+      data.payment_status,
+      data.payment_reference,
+    );
+
+    const planRows = await sql`
+      SELECT id, name, price_npr, included_hours, validity_days, is_active
+      FROM membership_plan
+      WHERE id = ${data.plan_id}
+      LIMIT 1
+    `;
+    const plan = planRows[0] as MembershipPlanRecord | undefined;
+    if (!plan) {
+      throw new Error('Selected membership plan was not found.');
+    }
+    if (!plan.is_active) {
+      throw new Error('Selected membership plan is inactive.');
+    }
+
+    const expiryDate = addDaysToIsoDate(data.start_date, plan.validity_days);
+
+    const insertedRows = await sql`
+      INSERT INTO membership (
+        member_name,
+        contact_person,
+        phone,
+        plan_id,
+        plan_name,
+        plan_price_npr,
+        plan_included_hours,
+        plan_validity_days,
+        start_date,
+        expiry_date,
+        hours_remaining,
+        payment_status
+      )
+      VALUES (
+        ${memberName},
+        ${contactPerson},
+        ${phone},
+        ${plan.id},
+        ${plan.name},
+        ${plan.price_npr},
+        ${plan.included_hours},
+        ${plan.validity_days},
+        ${data.start_date}::date,
+        ${expiryDate}::date,
+        ${plan.included_hours},
+        ${data.payment_status}
+      )
+      RETURNING
+        id,
+        member_name,
+        contact_person,
+        phone,
+        plan_id,
+        plan_name,
+        plan_price_npr,
+        plan_included_hours,
+        plan_validity_days,
+        start_date::text AS start_date,
+        expiry_date::text AS expiry_date,
+        hours_remaining,
+        payment_status,
+        created_at::text AS created_at,
+        updated_at::text AS updated_at
+    `;
+    const created = insertedRows[0] as MembershipRecord;
+
+    await Promise.all([
+      sql`
+        INSERT INTO membership_payment (
+          membership_id,
+          plan_name,
+          amount_npr,
+          payment_method,
+          payment_reference,
+          kind,
+          recorded_by
+        )
+        VALUES (
+          ${created.id},
+          ${plan.name},
+          ${plan.price_npr},
+          ${data.payment_method},
+          ${paymentRef},
+          'initial',
+          ${user.email}
+        )
+      `,
+      sql`
+        INSERT INTO membership_hour_ledger (
+          membership_id,
+          delta_hours,
+          balance_after,
+          event_type,
+          note,
+          recorded_by
+        )
+        VALUES (
+          ${created.id},
+          ${plan.included_hours},
+          ${plan.included_hours},
+          'added',
+          ${`Initial plan: ${plan.name}`},
+          ${user.email}
+        )
+      `,
+    ]);
+
+    await recordAuditLog(
+      user.email,
+      'membership.created',
+      'membership',
+      String(created.id),
+      `Added member "${created.member_name}" (${created.phone}) on "${plan.name}" (${plan.included_hours}h, ${data.payment_method}/${data.payment_status})`,
+    );
+
+    return created;
+  });
+
+export const renewMembership = createServerFn({ method: 'POST' })
+  .validator(
+    (input: {
+      membership_id: number;
+      plan_id: number;
+      payment_method: MembershipPaymentMethod;
+      payment_status: MembershipPaymentStatus;
+      payment_reference?: string;
+    }) => input,
+  )
+  .handler(
+    async ({
+      data,
+    }): Promise<{
+      membership: MembershipRecord;
+      payments: MembershipPaymentRecord[];
+      ledger: MembershipHourLedgerRecord[];
+    }> => {
+      const user = await assertAdmin();
+      if (data.payment_status !== 'paid' && data.payment_status !== 'unpaid') {
+        throw new Error('Invalid payment status.');
+      }
+      const paymentRef = validateMembershipPayment(
+        data.payment_method,
+        data.payment_status,
+        data.payment_reference,
+      );
+
+      const [memberRows, planRows] = await Promise.all([
+        sql`
+          SELECT
+            id,
+            member_name,
+            expiry_date::text AS expiry_date,
+            hours_remaining
+          FROM membership
+          WHERE id = ${data.membership_id}
+          LIMIT 1
+        `,
+        sql`
+          SELECT id, name, price_npr, included_hours, validity_days, is_active
+          FROM membership_plan
+          WHERE id = ${data.plan_id}
+          LIMIT 1
+        `,
+      ]);
+
+      const existing = memberRows[0] as
+        | {
+            id: number;
+            member_name: string;
+            expiry_date: string;
+            hours_remaining: number;
+          }
+        | undefined;
+      if (!existing) {
+        throw new Error('Membership not found.');
+      }
+
+      const plan = planRows[0] as MembershipPlanRecord | undefined;
+      if (!plan) {
+        throw new Error('Selected membership plan was not found.');
+      }
+      if (!plan.is_active) {
+        throw new Error('Selected membership plan is inactive.');
+      }
+
+      const todayIso = getTodayIsoDate();
+      const isCurrentlyExpired = existing.expiry_date < todayIso;
+      const newStartDate = isCurrentlyExpired ? todayIso : undefined;
+      const baseDate = isCurrentlyExpired ? todayIso : existing.expiry_date;
+      const newExpiryDate = addDaysToIsoDate(baseDate, plan.validity_days);
+      const newHoursRemaining = isCurrentlyExpired
+        ? plan.included_hours
+        : existing.hours_remaining + plan.included_hours;
+
+      await sql`
+        UPDATE membership
+        SET
+          plan_id = ${plan.id},
+          plan_name = ${plan.name},
+          plan_price_npr = ${plan.price_npr},
+          plan_included_hours = ${plan.included_hours},
+          plan_validity_days = ${plan.validity_days},
+          start_date = COALESCE(${newStartDate ?? null}::date, start_date),
+          expiry_date = ${newExpiryDate}::date,
+          hours_remaining = ${newHoursRemaining},
+          payment_status = ${data.payment_status},
+          updated_at = NOW()
+        WHERE id = ${existing.id}
+      `;
+
+      await Promise.all([
+        sql`
+          INSERT INTO membership_payment (
+            membership_id,
+            plan_name,
+            amount_npr,
+            payment_method,
+            payment_reference,
+            kind,
+            recorded_by
+          )
+          VALUES (
+            ${existing.id},
+            ${plan.name},
+            ${plan.price_npr},
+            ${data.payment_method},
+            ${paymentRef},
+            'renewal',
+            ${user.email}
+          )
+        `,
+        sql`
+          INSERT INTO membership_hour_ledger (
+            membership_id,
+            delta_hours,
+            balance_after,
+            event_type,
+            note,
+            recorded_by
+          )
+          VALUES (
+            ${existing.id},
+            ${plan.included_hours},
+            ${newHoursRemaining},
+            'renewed',
+            ${`Renewed with ${plan.name}`},
+            ${user.email}
+          )
+        `,
+      ]);
+
+      await recordAuditLog(
+        user.email,
+        'membership.renewed',
+        'membership',
+        String(existing.id),
+        `Renewed "${existing.member_name}" with "${plan.name}" (+${plan.included_hours}h -> ${newHoursRemaining}h, expires ${newExpiryDate})`,
+      );
+
+      const [updatedRows, paymentRows, ledgerRows] = await Promise.all([
+        sql`
+          SELECT
+            id,
+            member_name,
+            contact_person,
+            phone,
+            plan_id,
+            plan_name,
+            plan_price_npr,
+            plan_included_hours,
+            plan_validity_days,
+            start_date::text AS start_date,
+            expiry_date::text AS expiry_date,
+            hours_remaining,
+            payment_status,
+            created_at::text AS created_at,
+            updated_at::text AS updated_at
+          FROM membership
+          WHERE id = ${existing.id}
+          LIMIT 1
+        `,
+        sql`
+          SELECT
+            id,
+            membership_id,
+            plan_name,
+            amount_npr,
+            payment_method,
+            payment_reference,
+            kind,
+            recorded_by,
+            created_at::text AS created_at
+          FROM membership_payment
+          WHERE membership_id = ${existing.id}
+          ORDER BY created_at DESC, id DESC
+        `,
+        sql`
+          SELECT
+            id,
+            membership_id,
+            booking_id,
+            delta_hours,
+            balance_after,
+            event_type,
+            note,
+            recorded_by,
+            created_at::text AS created_at
+          FROM membership_hour_ledger
+          WHERE membership_id = ${existing.id}
+          ORDER BY created_at DESC, id DESC
+        `,
+      ]);
+
+      return {
+        membership: updatedRows[0] as MembershipRecord,
+        payments: paymentRows as MembershipPaymentRecord[],
+        ledger: ledgerRows as MembershipHourLedgerRecord[],
+      };
+    },
+  );

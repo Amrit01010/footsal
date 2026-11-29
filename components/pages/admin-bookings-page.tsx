@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Ban,
@@ -53,12 +53,16 @@ import {
   deleteBlockedSlot,
   deleteBooking,
   getBookingsByDate,
+  lookupActiveMembershipByPhone,
+  searchCustomersForBooking,
   sendPregameReminder,
   updateBookingPayment,
   updateBookingStatus,
   type BlockedSlotRecord,
   type BookingRecord,
   type BookingStatus,
+  type CustomerQuickMatch,
+  type MembershipRecord,
   type PaymentMethod,
   type PaymentStatus,
   type PricingConfig,
@@ -73,7 +77,7 @@ import {
   formatPaymentMethod,
   validatePaymentReference,
 } from '../../src/lib/booking-helpers';
-import { AdminShell } from './admin-shell';
+import { useAdminHeaderActions } from './admin-shell';
 import { BookingModals } from './bookings/booking-modals';
 import { BookingSummaryCards } from './bookings/booking-summary-cards';
 import { BookingTimetable } from './bookings/booking-timetable';
@@ -152,7 +156,7 @@ export interface AdminBookingsPageProps {
 }
 
 export function AdminBookingsPage({
-  userEmail,
+  userEmail: _userEmail,
   initialDate,
   initialPricing,
   initialCourts,
@@ -202,6 +206,20 @@ export function AdminBookingsPage({
   const [isSaving, setIsSaving] = useState(false);
   const [createSubmitted, setCreateSubmitted] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [matchedMembership, setMatchedMembership] =
+    useState<MembershipRecord | null>(null);
+  const [useMembershipHours, setUseMembershipHours] = useState(false);
+  const [customerMatches, setCustomerMatches] = useState<CustomerQuickMatch[]>(
+    [],
+  );
+  const [customerSearchField, setCustomerSearchField] = useState<
+    'name' | 'phone' | null
+  >(null);
+  const [selectedCustomerMatch, setSelectedCustomerMatch] =
+    useState<CustomerQuickMatch | null>(null);
+  const customerSearchCacheRef = useRef<Map<string, CustomerQuickMatch[]>>(
+    new Map(),
+  );
 
   const [isBlockOpen, setIsBlockOpen] = useState(false);
   const [blockDate, setBlockDate] = useState<string>(initialDate);
@@ -494,6 +512,131 @@ export function AdminBookingsPage({
     [endHour, courtName, doesRangeConflict],
   );
 
+  useEffect(() => {
+    if (!isCreateOpen) {
+      setCustomerMatches([]);
+      setCustomerSearchField(null);
+      setSelectedCustomerMatch(null);
+      return;
+    }
+    if (!customerSearchField) {
+      return;
+    }
+    const query =
+      customerSearchField === 'name'
+        ? customerName.trim()
+        : customerPhone.trim();
+    if (query.length < 2) {
+      setCustomerMatches([]);
+      return;
+    }
+    let cancelled = false;
+    const applyMatches = (matches: CustomerQuickMatch[]) => {
+      if (cancelled) return;
+      const exactPhoneMatch =
+        customerSearchField === 'phone'
+          ? matches.find((m) => m.phone === query)
+          : undefined;
+      if (exactPhoneMatch && !customerName.trim()) {
+        setCustomerName(exactPhoneMatch.name);
+        setSelectedCustomerMatch(exactPhoneMatch);
+      }
+      const alreadyExact = matches.some(
+        (m) =>
+          m.name.toLowerCase() === customerName.trim().toLowerCase() &&
+          m.phone === customerPhone.trim(),
+      );
+      setCustomerMatches(alreadyExact ? [] : matches);
+    };
+
+    const cacheKey = query.toLowerCase();
+    const cached = customerSearchCacheRef.current.get(cacheKey);
+    if (cached) {
+      applyMatches(cached);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        const matches = await searchCustomersForBooking({
+          data: { query },
+        });
+        customerSearchCacheRef.current.set(cacheKey, matches);
+        applyMatches(matches);
+      } catch {
+        if (!cancelled) setCustomerMatches([]);
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isCreateOpen, customerSearchField, customerName, customerPhone]);
+
+  const handleSelectCustomerMatch = useCallback((match: CustomerQuickMatch) => {
+    setCustomerName(match.name);
+    setCustomerPhone(match.phone);
+    setSelectedCustomerMatch(match);
+    setCustomerMatches([]);
+    setCustomerSearchField(null);
+  }, []);
+
+  useEffect(() => {
+    if (!isCreateOpen) {
+      setMatchedMembership(null);
+      setUseMembershipHours(false);
+      return;
+    }
+    const trimmedPhone = customerPhone.trim();
+    if (trimmedPhone.length < 7) {
+      setMatchedMembership(null);
+      setUseMembershipHours(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const found = await lookupActiveMembershipByPhone({
+          data: { phone: trimmedPhone },
+        });
+        if (!cancelled) {
+          setMatchedMembership(found);
+          if (!found) setUseMembershipHours(false);
+        }
+      } catch {
+        if (!cancelled) {
+          setMatchedMembership(null);
+          setUseMembershipHours(false);
+        }
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isCreateOpen, customerPhone]);
+
+  const totalMembershipHoursNeeded = useMemo(() => {
+    const perBooking = Math.max(1, Number(endHour) - Number(startHour));
+    if (repeatWeeks === 'custom') {
+      return perBooking * Math.max(1, customRepeatDates.length);
+    }
+    if (repeatWeeks === 'range' && dateRange) {
+      const count = expandIsoDateRange(dateRange.start, dateRange.end).filter(
+        (d) => !excludedRangeDates.includes(d),
+      ).length;
+      return perBooking * Math.max(1, count);
+    }
+    return perBooking * Math.max(1, Number(repeatWeeks) || 1);
+  }, [
+    endHour,
+    startHour,
+    repeatWeeks,
+    customRepeatDates.length,
+    dateRange,
+    excludedRangeDates,
+  ]);
+
   const handleCreate = useCallback(async () => {
     setCreateSubmitted(true);
     setCreateError(null);
@@ -550,15 +693,18 @@ export function AdminBookingsPage({
       });
       return;
     }
-    const refErr = validatePaymentReference(paymentMethod, paymentReference);
-    if (refErr) {
-      setCreateError(refErr);
-      showToast({
-        body: refErr,
-        type: 'error',
-        uniqueID: 'booking-ref-validation',
-      });
-      return;
+    const usingMembership = Boolean(useMembershipHours && matchedMembership);
+    if (!usingMembership) {
+      const refErr = validatePaymentReference(paymentMethod, paymentReference);
+      if (refErr) {
+        setCreateError(refErr);
+        showToast({
+          body: refErr,
+          type: 'error',
+          uniqueID: 'booking-ref-validation',
+        });
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -590,6 +736,8 @@ export function AdminBookingsPage({
                 : 0,
           repeat_weeks: weeks,
           repeat_dates: targetDates,
+          membership_id: usingMembership ? matchedMembership?.id : undefined,
+          use_membership_hours: usingMembership,
         },
       });
       if (created.booking_date === selectedDate) {
@@ -602,6 +750,10 @@ export function AdminBookingsPage({
       setPaymentReference('');
       setDateRange(null);
       setExcludedRangeDates([]);
+      setMatchedMembership(null);
+      setUseMembershipHours(false);
+      setSelectedCustomerMatch(null);
+      customerSearchCacheRef.current.clear();
       setIsCreateOpen(false);
       const count = isCustomRepeat
         ? customRepeatDates.length
@@ -643,6 +795,8 @@ export function AdminBookingsPage({
     paymentReference,
     modalTotalAmount,
     advanceAmount,
+    useMembershipHours,
+    matchedMembership,
     selectedDate,
     loadDate,
     showToast,
@@ -1160,65 +1314,66 @@ export function AdminBookingsPage({
     [],
   );
 
+  const headerActions = useMemo(
+    () => (
+      <>
+        <HStack gap={1} vAlign="center" className="fc-date-nav">
+          <IconButton
+            label="Previous day"
+            icon={<ChevronLeft size={16} />}
+            variant="ghost"
+            size="sm"
+            isDisabled={isLoadingDate}
+            onClick={() => loadDate(shiftDate(selectedDate, -1))}
+          />
+          <Text type="body" size="sm" weight="semibold">
+            {formatDisplayDate(selectedDate)}
+          </Text>
+          <IconButton
+            label="Next day"
+            icon={<ChevronRight size={16} />}
+            variant="ghost"
+            size="sm"
+            isDisabled={isLoadingDate}
+            onClick={() => loadDate(shiftDate(selectedDate, 1))}
+          />
+        </HStack>
+
+        <Button
+          label="Today"
+          variant="secondary"
+          size="sm"
+          isDisabled={isLoadingDate || selectedDate === getTodayIsoDate()}
+          onClick={() => loadDate(getTodayIsoDate())}
+        />
+
+        <Button
+          label="Block slot"
+          icon={<Ban size={15} />}
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            setBlockDate(selectedDate);
+            setIsBlockOpen(true);
+          }}
+        />
+
+        <Button
+          label="New booking"
+          icon={<Plus size={16} />}
+          variant="primary"
+          size="sm"
+          onClick={() => openCreateModal(selectedDate)}
+        />
+      </>
+    ),
+    [isLoadingDate, loadDate, openCreateModal, selectedDate],
+  );
+
+  useAdminHeaderActions(headerActions);
+
   return (
-    <AdminShell
-      userEmail={userEmail}
-      activeSection="bookings"
-      title="Bookings"
-      subtitle="See who’s playing, collect payments, and confirm requests."
-      headerActions={
-        <>
-          <HStack gap={1} vAlign="center" className="fc-date-nav">
-            <IconButton
-              label="Previous day"
-              icon={<ChevronLeft size={16} />}
-              variant="ghost"
-              size="sm"
-              isDisabled={isLoadingDate}
-              onClick={() => loadDate(shiftDate(selectedDate, -1))}
-            />
-            <Text type="body" size="sm" weight="semibold">
-              {formatDisplayDate(selectedDate)}
-            </Text>
-            <IconButton
-              label="Next day"
-              icon={<ChevronRight size={16} />}
-              variant="ghost"
-              size="sm"
-              isDisabled={isLoadingDate}
-              onClick={() => loadDate(shiftDate(selectedDate, 1))}
-            />
-          </HStack>
-
-          <Button
-            label="Today"
-            variant="secondary"
-            size="sm"
-            isDisabled={isLoadingDate || selectedDate === getTodayIsoDate()}
-            onClick={() => loadDate(getTodayIsoDate())}
-          />
-
-          <Button
-            label="Block slot"
-            icon={<Ban size={15} />}
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              setBlockDate(selectedDate);
-              setIsBlockOpen(true);
-            }}
-          />
-
-          <Button
-            label="New booking"
-            icon={<Plus size={16} />}
-            variant="primary"
-            size="sm"
-            onClick={() => openCreateModal(selectedDate)}
-          />
-        </>
-      }
-    >
+    <>
       <BookingSummaryCards cashSummary={cashSummary} isLoading={isLoadingDate} />
 
       {blockedSlots.length > 0 && (
@@ -1454,9 +1609,31 @@ export function AdminBookingsPage({
         startHourOptions={startHourOptions}
         endHourOptions={endHourOptions}
         customerName={customerName}
-        onCustomerNameChange={setCustomerName}
+        onCustomerNameChange={(val) => {
+          setCustomerName(val);
+          setCustomerSearchField('name');
+          if (
+            selectedCustomerMatch &&
+            val.trim().toLowerCase() !==
+              selectedCustomerMatch.name.trim().toLowerCase()
+          ) {
+            setCustomerPhone('');
+            setSelectedCustomerMatch(null);
+            setMatchedMembership(null);
+            setUseMembershipHours(false);
+          }
+        }}
         customerPhone={customerPhone}
-        onCustomerPhoneChange={setCustomerPhone}
+        onCustomerPhoneChange={(val) => {
+          setCustomerPhone(val);
+          setCustomerSearchField('phone');
+          if (
+            selectedCustomerMatch &&
+            val.trim() !== selectedCustomerMatch.phone
+          ) {
+            setSelectedCustomerMatch(null);
+          }
+        }}
         status={status}
         onStatusChange={setStatus}
         paymentStatus={paymentStatus}
@@ -1480,6 +1657,13 @@ export function AdminBookingsPage({
         createSubmitted={createSubmitted}
         createError={createError}
         onCreate={handleCreate}
+        matchedMembership={matchedMembership}
+        useMembershipHours={useMembershipHours}
+        onUseMembershipHoursChange={setUseMembershipHours}
+        totalMembershipHoursNeeded={totalMembershipHoursNeeded}
+        customerMatches={customerMatches}
+        customerSearchField={customerSearchField}
+        onSelectCustomerMatch={handleSelectCustomerMatch}
         isBlockOpen={isBlockOpen}
         onBlockOpenChange={(open) => {
           setIsBlockOpen(open);
@@ -1532,6 +1716,6 @@ export function AdminBookingsPage({
         onSendDetailReminder={handleSendPregameReminder}
         onDeleteFromDetail={setBookingToDelete}
       />
-    </AdminShell>
+    </>
   );
 }

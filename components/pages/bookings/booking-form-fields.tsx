@@ -20,12 +20,15 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Popover } from '@astryxdesign/core/Popover';
 import { Selector } from '@astryxdesign/core/Selector';
+import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import type {
   BookingStatus,
+  CustomerQuickMatch,
+  MembershipRecord,
   PaymentMethod,
   PaymentStatus,
 } from '../../../src/lib/admin-server';
@@ -173,6 +176,87 @@ export interface BookingCreateFormFieldsProps {
   onTotalAmountChange: (amount: number) => void;
   createSubmitted: boolean;
   createError: string | null;
+  matchedMembership: MembershipRecord | null;
+  useMembershipHours: boolean;
+  onUseMembershipHoursChange: (use: boolean) => void;
+  totalMembershipHoursNeeded: number;
+  customerMatches: CustomerQuickMatch[];
+  customerSearchField: 'name' | 'phone' | null;
+  onSelectCustomerMatch: (match: CustomerQuickMatch) => void;
+}
+
+function CustomerSuggestionsDropdown({
+  matches,
+  onSelect,
+}: {
+  matches: CustomerQuickMatch[];
+  onSelect: (match: CustomerQuickMatch) => void;
+}) {
+  if (matches.length === 0) return null;
+  return (
+    <div
+      role="listbox"
+      style={{
+        position: 'absolute',
+        top: '100%',
+        left: 0,
+        right: 0,
+        zIndex: 30,
+        marginTop: 4,
+        maxHeight: 195,
+        overflowY: 'auto',
+        backgroundColor: 'var(--fc-surface)',
+        border: '1px solid var(--fc-border)',
+        borderRadius: 8,
+        boxShadow: 'var(--fc-shadow)',
+        padding: 4,
+      }}
+    >
+      {matches.map((match) => (
+        <button
+          key={`${match.phone}-${match.name}`}
+          type="button"
+          role="option"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            onSelect(match);
+          }}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            width: '100%',
+            padding: '7px 10px',
+            border: 'none',
+            borderRadius: 6,
+            background: 'transparent',
+            cursor: 'pointer',
+            textAlign: 'left',
+            color: 'var(--fc-text)',
+            fontSize: 13,
+          }}
+        >
+          <span
+            style={{
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <strong>{match.name}</strong> · {match.phone}
+          </span>
+          {match.has_active_membership &&
+            match.membership_hours_remaining !== null && (
+              <Badge
+                label={`${match.membership_hours_remaining}h`}
+                variant="info"
+              />
+            )}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 export function BookingCreateFormFields({
@@ -216,12 +300,89 @@ export function BookingCreateFormFields({
   onTotalAmountChange,
   createSubmitted,
   createError,
+  matchedMembership,
+  useMembershipHours,
+  onUseMembershipHoursChange,
+  totalMembershipHoursNeeded,
+  customerMatches,
+  customerSearchField,
+  onSelectCustomerMatch,
 }: BookingCreateFormFieldsProps) {
   const [isRepeatCalendarOpen, setIsRepeatCalendarOpen] = useState(false);
   const todayIso = getLocalTodayIso();
 
   return (
     <VStack gap={3} width="100%">
+      <Grid columns={{ minWidth: 180, max: 2 }} gap={3} width="100%">
+        <div style={{ position: 'relative', width: '100%' }}>
+          <TextInput
+            label="Customer name"
+            placeholder="Search or enter new name"
+            value={customerName}
+            onChange={onCustomerNameChange}
+            isRequired
+            status={
+              createSubmitted && !customerName.trim()
+                ? { type: 'error', message: 'Customer name is required.' }
+                : undefined
+            }
+            width="100%"
+          />
+          {customerSearchField === 'name' && (
+            <CustomerSuggestionsDropdown
+              matches={customerMatches}
+              onSelect={onSelectCustomerMatch}
+            />
+          )}
+        </div>
+        <div style={{ position: 'relative', width: '100%' }}>
+          <TextInput
+            label="Phone number"
+            type="tel"
+            placeholder="98XXXXXXXX"
+            value={customerPhone}
+            onChange={onCustomerPhoneChange}
+            isRequired
+            status={
+              createSubmitted && !customerPhone.trim()
+                ? { type: 'error', message: 'Phone number is required.' }
+                : undefined
+            }
+            width="100%"
+          />
+          {customerSearchField === 'phone' && (
+            <CustomerSuggestionsDropdown
+              matches={customerMatches}
+              onSelect={onSelectCustomerMatch}
+            />
+          )}
+        </div>
+      </Grid>
+
+      {matchedMembership && (
+        <VStack gap={2} width="100%">
+          <Banner
+            status="info"
+            container="card"
+            title={`Active member: ${matchedMembership.member_name} (${matchedMembership.plan_name})`}
+            description={`${matchedMembership.hours_remaining} hrs remaining · Valid until ${matchedMembership.expiry_date}`}
+          />
+          <Switch
+            label={`Use membership hours (${totalMembershipHoursNeeded} hr${totalMembershipHoursNeeded === 1 ? '' : 's'} for this booking)`}
+            description={
+              matchedMembership.hours_remaining < totalMembershipHoursNeeded
+                ? `Not enough hours left (needs ${totalMembershipHoursNeeded} hrs, ${matchedMembership.hours_remaining} hrs remaining).`
+                : 'Hours are deducted when confirmed and returned if cancelled.'
+            }
+            value={useMembershipHours}
+            isDisabled={
+              matchedMembership.hours_remaining < totalMembershipHoursNeeded
+            }
+            onChange={onUseMembershipHoursChange}
+          />
+        </VStack>
+      )}
+
       <DateInput
         label="Booking date"
         value={bookingDate as ISODateString}
@@ -413,37 +574,11 @@ export function BookingCreateFormFields({
         />
       </Grid>
 
-      <Grid columns={{ minWidth: 180, max: 2 }} gap={3} width="100%">
-        <TextInput
-          label="Customer name"
-          placeholder="Ram Thapa"
-          value={customerName}
-          onChange={onCustomerNameChange}
-          isRequired
-          status={
-            createSubmitted && !customerName.trim()
-              ? { type: 'error', message: 'Customer name is required.' }
-              : undefined
-          }
-          width="100%"
-        />
-        <TextInput
-          label="Phone number"
-          type="tel"
-          placeholder="98XXXXXXXX"
-          value={customerPhone}
-          onChange={onCustomerPhoneChange}
-          isRequired
-          status={
-            createSubmitted && !customerPhone.trim()
-              ? { type: 'error', message: 'Phone number is required.' }
-              : undefined
-          }
-          width="100%"
-        />
-      </Grid>
-
-      <Grid columns={{ minWidth: 180, max: 2 }} gap={3} width="100%">
+      <Grid
+        columns={{ minWidth: 180, max: useMembershipHours ? 1 : 2 }}
+        gap={3}
+        width="100%"
+      >
         <Selector
           label="Booking status"
           value={status}
@@ -458,89 +593,97 @@ export function BookingCreateFormFields({
           ]}
           width="100%"
         />
-        <Selector
-          label="Payment status"
-          value={paymentStatus}
-          onChange={(value) => {
-            if (
-              value === 'paid' ||
-              value === 'unpaid' ||
-              value === 'advance_paid'
-            ) {
-              onPaymentStatusChange(value);
-            }
-          }}
-          options={[
-            { value: 'unpaid', label: 'Unpaid' },
-            { value: 'advance_paid', label: 'Advance paid' },
-            { value: 'paid', label: 'Paid' },
-          ]}
-          width="100%"
-        />
+        {!useMembershipHours && (
+          <Selector
+            label="Payment status"
+            value={paymentStatus}
+            onChange={(value) => {
+              if (
+                value === 'paid' ||
+                value === 'unpaid' ||
+                value === 'advance_paid'
+              ) {
+                onPaymentStatusChange(value);
+              }
+            }}
+            options={[
+              { value: 'unpaid', label: 'Unpaid' },
+              { value: 'advance_paid', label: 'Advance paid' },
+              { value: 'paid', label: 'Paid' },
+            ]}
+            width="100%"
+          />
+        )}
       </Grid>
 
-      <Grid columns={{ minWidth: 180, max: 2 }} gap={3} width="100%">
-        <Selector
-          label="Payment method"
-          value={paymentMethod}
-          onChange={(value) => {
-            if (value === 'cash' || value === 'fonepay' || value === 'bank') {
-              onPaymentMethodChange(value);
-            }
-          }}
-          options={PAYMENT_METHOD_OPTIONS}
-          width="100%"
-        />
-        <NumberInput
-          label="Total amount (NPR)"
-          labelTooltip="Leave as standard rate or override for tournament / package pricing."
-          description={
-            isCustomTotal
-              ? `Standard rate: NPR ${calculatedTotalAmount}`
-              : undefined
-          }
-          value={modalTotalAmount}
-          onChange={onTotalAmountChange}
-          min={0}
-          isIntegerOnly
-          width="100%"
-        />
-      </Grid>
-
-      {paymentMethod !== 'cash' && (
-        <TextInput
-          label="Reference number"
-          description="5–10 characters (letters or numbers)"
-          placeholder="e.g. FP123456"
-          value={paymentReference}
-          maxLength={10}
-          onChange={onPaymentReferenceChange}
-          isRequired
-          status={
-            createSubmitted &&
-            validatePaymentReference(paymentMethod, paymentReference)
-              ? {
-                  type: 'error',
-                  message:
-                    validatePaymentReference(paymentMethod, paymentReference) ??
-                    undefined,
+      {!useMembershipHours && (
+        <>
+          <Grid columns={{ minWidth: 180, max: 2 }} gap={3} width="100%">
+            <Selector
+              label="Payment method"
+              value={paymentMethod}
+              onChange={(value) => {
+                if (value === 'cash' || value === 'fonepay' || value === 'bank') {
+                  onPaymentMethodChange(value);
                 }
-              : undefined
-          }
-          width="100%"
-        />
-      )}
+              }}
+              options={PAYMENT_METHOD_OPTIONS}
+              width="100%"
+            />
+            <NumberInput
+              label="Total amount (NPR)"
+              labelTooltip="Leave as standard rate or override for tournament / package pricing."
+              description={
+                isCustomTotal
+                  ? `Standard rate: NPR ${calculatedTotalAmount}`
+                  : undefined
+              }
+              value={modalTotalAmount}
+              onChange={onTotalAmountChange}
+              min={0}
+              isIntegerOnly
+              width="100%"
+            />
+          </Grid>
 
-      {paymentStatus === 'advance_paid' && (
-        <NumberInput
-          label="Advance paid (NPR)"
-          value={advanceAmount}
-          onChange={onAdvanceAmountChange}
-          min={0}
-          max={modalTotalAmount}
-          isIntegerOnly
-          width="100%"
-        />
+          {paymentMethod !== 'cash' && (
+            <TextInput
+              label="Reference number"
+              description="5–10 characters (letters or numbers)"
+              placeholder="e.g. FP123456"
+              value={paymentReference}
+              maxLength={10}
+              onChange={onPaymentReferenceChange}
+              isRequired
+              status={
+                createSubmitted &&
+                validatePaymentReference(paymentMethod, paymentReference)
+                  ? {
+                      type: 'error',
+                      message:
+                        validatePaymentReference(
+                          paymentMethod,
+                          paymentReference,
+                        ) ?? undefined,
+                    }
+                  : undefined
+              }
+              width="100%"
+            />
+          )}
+
+          {paymentStatus === 'advance_paid' && (
+            <NumberInput
+              label="Advance paid (NPR)"
+              value={advanceAmount}
+              onChange={onAdvanceAmountChange}
+              min={0}
+              max={modalTotalAmount}
+              isIntegerOnly
+              width="100%"
+            />
+          )}
+        </>
       )}
 
       {createError && (

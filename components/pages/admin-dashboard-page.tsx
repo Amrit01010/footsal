@@ -21,7 +21,6 @@ import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
-import { AdminShell } from './admin-shell';
 
 export interface DashboardChartsData {
   courtBreakdown: Array<{
@@ -77,7 +76,7 @@ function DashboardChartsSkeleton() {
 }
 
 export function AdminDashboardPage({
-  userEmail,
+  userEmail: _userEmail,
   stats,
   chartsPromise,
 }: AdminDashboardProps) {
@@ -95,12 +94,7 @@ export function AdminDashboardPage({
   const tooltipLabelStyle = { color: 'var(--fc-text)', fontWeight: 600 };
 
   return (
-    <AdminShell
-      userEmail={userEmail}
-      activeSection="dashboard"
-      title="Dashboard"
-      subtitle="Live overview of futsal courts, bookings, and peak hours."
-    >
+    <>
       <Grid columns={{ minWidth: 160, max: 4 }} gap={4}>
         <Card padding={6} className="fc-stat-card">
             <VStack gap={2}>
@@ -287,6 +281,6 @@ export function AdminDashboardPage({
             )}
           </Await>
         </Suspense>
-    </AdminShell>
+    </>
   );
 }

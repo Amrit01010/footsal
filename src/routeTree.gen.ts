@@ -13,10 +13,12 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ProtectedRouteImport } from './routes/_protected'
 import { Route as BookRouteImport } from './routes/book'
 import { Route as AuthLoginRouteImport } from './routes/_auth/login'
+import { Route as ProtectedAppRouteImport } from './routes/_protected/app'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ProtectedAppBookingsRouteImport } from './routes/_protected/app/bookings'
 import { Route as ProtectedAppCustomersRouteImport } from './routes/_protected/app/customers'
 import { Route as ProtectedAppDashboardRouteImport } from './routes/_protected/app/dashboard'
+import { Route as ProtectedAppMembershipsRouteImport } from './routes/_protected/app/memberships'
 import { Route as ProtectedAppTrashRouteImport } from './routes/_protected/app/trash'
 import { Route as ApiAdminBookingsRouteImport } from './routes/api/admin/bookings'
 import { Route as ApiAdminDashboardRouteImport } from './routes/api/admin/dashboard'
@@ -43,30 +45,40 @@ const AuthLoginRoute = AuthLoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProtectedAppRoute = ProtectedAppRouteImport.update({
+  id: '/app',
+  path: '/app',
+  getParentRoute: () => ProtectedRoute,
+} as any)
 const ApiHealthRoute = ApiHealthRouteImport.update({
   id: '/api/health',
   path: '/api/health',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProtectedAppBookingsRoute = ProtectedAppBookingsRouteImport.update({
-  id: '/app/bookings',
-  path: '/app/bookings',
-  getParentRoute: () => ProtectedRoute,
+  id: '/bookings',
+  path: '/bookings',
+  getParentRoute: () => ProtectedAppRoute,
 } as any)
 const ProtectedAppCustomersRoute = ProtectedAppCustomersRouteImport.update({
-  id: '/app/customers',
-  path: '/app/customers',
-  getParentRoute: () => ProtectedRoute,
+  id: '/customers',
+  path: '/customers',
+  getParentRoute: () => ProtectedAppRoute,
 } as any)
 const ProtectedAppDashboardRoute = ProtectedAppDashboardRouteImport.update({
-  id: '/app/dashboard',
-  path: '/app/dashboard',
-  getParentRoute: () => ProtectedRoute,
+  id: '/dashboard',
+  path: '/dashboard',
+  getParentRoute: () => ProtectedAppRoute,
+} as any)
+const ProtectedAppMembershipsRoute = ProtectedAppMembershipsRouteImport.update({
+  id: '/memberships',
+  path: '/memberships',
+  getParentRoute: () => ProtectedAppRoute,
 } as any)
 const ProtectedAppTrashRoute = ProtectedAppTrashRouteImport.update({
-  id: '/app/trash',
-  path: '/app/trash',
-  getParentRoute: () => ProtectedRoute,
+  id: '/trash',
+  path: '/trash',
+  getParentRoute: () => ProtectedAppRoute,
 } as any)
 const ApiAdminBookingsRoute = ApiAdminBookingsRouteImport.update({
   id: '/api/admin/bookings',
@@ -85,25 +97,27 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
 } as any)
 const ProtectedAppSettingsIndexRoute =
   ProtectedAppSettingsIndexRouteImport.update({
-    id: '/app/settings/',
-    path: '/app/settings/',
-    getParentRoute: () => ProtectedRoute,
+    id: '/settings/',
+    path: '/settings/',
+    getParentRoute: () => ProtectedAppRoute,
   } as any)
 const ProtectedAppSettingsLogsRoute =
   ProtectedAppSettingsLogsRouteImport.update({
-    id: '/app/settings/logs',
-    path: '/app/settings/logs',
-    getParentRoute: () => ProtectedRoute,
+    id: '/settings/logs',
+    path: '/settings/logs',
+    getParentRoute: () => ProtectedAppRoute,
   } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/book': typeof BookRoute
   '/login': typeof AuthLoginRoute
+  '/app': typeof ProtectedAppRouteWithChildren
   '/api/health': typeof ApiHealthRoute
   '/app/bookings': typeof ProtectedAppBookingsRoute
   '/app/customers': typeof ProtectedAppCustomersRoute
   '/app/dashboard': typeof ProtectedAppDashboardRoute
+  '/app/memberships': typeof ProtectedAppMembershipsRoute
   '/app/trash': typeof ProtectedAppTrashRoute
   '/api/admin/bookings': typeof ApiAdminBookingsRoute
   '/api/admin/dashboard': typeof ApiAdminDashboardRoute
@@ -115,10 +129,12 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/book': typeof BookRoute
   '/login': typeof AuthLoginRoute
+  '/app': typeof ProtectedAppRouteWithChildren
   '/api/health': typeof ApiHealthRoute
   '/app/bookings': typeof ProtectedAppBookingsRoute
   '/app/customers': typeof ProtectedAppCustomersRoute
   '/app/dashboard': typeof ProtectedAppDashboardRoute
+  '/app/memberships': typeof ProtectedAppMembershipsRoute
   '/app/trash': typeof ProtectedAppTrashRoute
   '/api/admin/bookings': typeof ApiAdminBookingsRoute
   '/api/admin/dashboard': typeof ApiAdminDashboardRoute
@@ -132,10 +148,12 @@ export interface FileRoutesById {
   '/_protected': typeof ProtectedRouteWithChildren
   '/book': typeof BookRoute
   '/_auth/login': typeof AuthLoginRoute
+  '/_protected/app': typeof ProtectedAppRouteWithChildren
   '/api/health': typeof ApiHealthRoute
   '/_protected/app/bookings': typeof ProtectedAppBookingsRoute
   '/_protected/app/customers': typeof ProtectedAppCustomersRoute
   '/_protected/app/dashboard': typeof ProtectedAppDashboardRoute
+  '/_protected/app/memberships': typeof ProtectedAppMembershipsRoute
   '/_protected/app/trash': typeof ProtectedAppTrashRoute
   '/api/admin/bookings': typeof ApiAdminBookingsRoute
   '/api/admin/dashboard': typeof ApiAdminDashboardRoute
@@ -149,10 +167,12 @@ export interface FileRouteTypes {
     | '/'
     | '/book'
     | '/login'
+    | '/app'
     | '/api/health'
     | '/app/bookings'
     | '/app/customers'
     | '/app/dashboard'
+    | '/app/memberships'
     | '/app/trash'
     | '/api/admin/bookings'
     | '/api/admin/dashboard'
@@ -164,10 +184,12 @@ export interface FileRouteTypes {
     | '/'
     | '/book'
     | '/login'
+    | '/app'
     | '/api/health'
     | '/app/bookings'
     | '/app/customers'
     | '/app/dashboard'
+    | '/app/memberships'
     | '/app/trash'
     | '/api/admin/bookings'
     | '/api/admin/dashboard'
@@ -180,10 +202,12 @@ export interface FileRouteTypes {
     | '/_protected'
     | '/book'
     | '/_auth/login'
+    | '/_protected/app'
     | '/api/health'
     | '/_protected/app/bookings'
     | '/_protected/app/customers'
     | '/_protected/app/dashboard'
+    | '/_protected/app/memberships'
     | '/_protected/app/trash'
     | '/api/admin/bookings'
     | '/api/admin/dashboard'
@@ -233,6 +257,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthLoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_protected/app': {
+      id: '/_protected/app'
+      path: '/app'
+      fullPath: '/app'
+      preLoaderRoute: typeof ProtectedAppRouteImport
+      parentRoute: typeof ProtectedRoute
+    }
     '/api/health': {
       id: '/api/health'
       path: '/api/health'
@@ -242,31 +273,38 @@ declare module '@tanstack/react-router' {
     }
     '/_protected/app/bookings': {
       id: '/_protected/app/bookings'
-      path: '/app/bookings'
+      path: '/bookings'
       fullPath: '/app/bookings'
       preLoaderRoute: typeof ProtectedAppBookingsRouteImport
-      parentRoute: typeof ProtectedRoute
+      parentRoute: typeof ProtectedAppRoute
     }
     '/_protected/app/customers': {
       id: '/_protected/app/customers'
-      path: '/app/customers'
+      path: '/customers'
       fullPath: '/app/customers'
       preLoaderRoute: typeof ProtectedAppCustomersRouteImport
-      parentRoute: typeof ProtectedRoute
+      parentRoute: typeof ProtectedAppRoute
     }
     '/_protected/app/dashboard': {
       id: '/_protected/app/dashboard'
-      path: '/app/dashboard'
+      path: '/dashboard'
       fullPath: '/app/dashboard'
       preLoaderRoute: typeof ProtectedAppDashboardRouteImport
-      parentRoute: typeof ProtectedRoute
+      parentRoute: typeof ProtectedAppRoute
+    }
+    '/_protected/app/memberships': {
+      id: '/_protected/app/memberships'
+      path: '/memberships'
+      fullPath: '/app/memberships'
+      preLoaderRoute: typeof ProtectedAppMembershipsRouteImport
+      parentRoute: typeof ProtectedAppRoute
     }
     '/_protected/app/trash': {
       id: '/_protected/app/trash'
-      path: '/app/trash'
+      path: '/trash'
       fullPath: '/app/trash'
       preLoaderRoute: typeof ProtectedAppTrashRouteImport
-      parentRoute: typeof ProtectedRoute
+      parentRoute: typeof ProtectedAppRoute
     }
     '/api/admin/bookings': {
       id: '/api/admin/bookings'
@@ -291,37 +329,51 @@ declare module '@tanstack/react-router' {
     }
     '/_protected/app/settings/': {
       id: '/_protected/app/settings/'
-      path: '/app/settings'
+      path: '/settings'
       fullPath: '/app/settings/'
       preLoaderRoute: typeof ProtectedAppSettingsIndexRouteImport
-      parentRoute: typeof ProtectedRoute
+      parentRoute: typeof ProtectedAppRoute
     }
     '/_protected/app/settings/logs': {
       id: '/_protected/app/settings/logs'
-      path: '/app/settings/logs'
+      path: '/settings/logs'
       fullPath: '/app/settings/logs'
       preLoaderRoute: typeof ProtectedAppSettingsLogsRouteImport
-      parentRoute: typeof ProtectedRoute
+      parentRoute: typeof ProtectedAppRoute
     }
   }
 }
 
-interface ProtectedRouteChildren {
+interface ProtectedAppRouteChildren {
   ProtectedAppBookingsRoute: typeof ProtectedAppBookingsRoute
   ProtectedAppCustomersRoute: typeof ProtectedAppCustomersRoute
   ProtectedAppDashboardRoute: typeof ProtectedAppDashboardRoute
+  ProtectedAppMembershipsRoute: typeof ProtectedAppMembershipsRoute
   ProtectedAppTrashRoute: typeof ProtectedAppTrashRoute
   ProtectedAppSettingsLogsRoute: typeof ProtectedAppSettingsLogsRoute
   ProtectedAppSettingsIndexRoute: typeof ProtectedAppSettingsIndexRoute
 }
 
-const ProtectedRouteChildren: ProtectedRouteChildren = {
+const ProtectedAppRouteChildren: ProtectedAppRouteChildren = {
   ProtectedAppBookingsRoute: ProtectedAppBookingsRoute,
   ProtectedAppCustomersRoute: ProtectedAppCustomersRoute,
   ProtectedAppDashboardRoute: ProtectedAppDashboardRoute,
+  ProtectedAppMembershipsRoute: ProtectedAppMembershipsRoute,
   ProtectedAppTrashRoute: ProtectedAppTrashRoute,
   ProtectedAppSettingsLogsRoute: ProtectedAppSettingsLogsRoute,
   ProtectedAppSettingsIndexRoute: ProtectedAppSettingsIndexRoute,
+}
+
+const ProtectedAppRouteWithChildren = ProtectedAppRoute._addFileChildren(
+  ProtectedAppRouteChildren,
+)
+
+interface ProtectedRouteChildren {
+  ProtectedAppRoute: typeof ProtectedAppRouteWithChildren
+}
+
+const ProtectedRouteChildren: ProtectedRouteChildren = {
+  ProtectedAppRoute: ProtectedAppRouteWithChildren,
 }
 
 const ProtectedRouteWithChildren = ProtectedRoute._addFileChildren(

@@ -19,7 +19,6 @@ import {
   restoreBooking,
   type BookingRecord,
 } from '../../src/lib/admin-server';
-import { AdminShell } from './admin-shell';
 
 type TrashRow = Record<string, unknown> & BookingRecord;
 
@@ -39,7 +38,7 @@ export interface AdminTrashPageProps {
 }
 
 export function AdminTrashPage({
-  userEmail,
+  userEmail: _userEmail,
   initialBookings,
 }: AdminTrashPageProps) {
   const showToast = useToast();
@@ -172,12 +171,7 @@ export function AdminTrashPage({
   ];
 
   return (
-    <AdminShell
-      userEmail={userEmail}
-      activeSection="trash"
-      title="Trash"
-      subtitle="Soft-deleted bookings can be restored or permanently removed."
-    >
+    <>
       <Card padding={0} width="100%" className="fc-stat-card">
         <VStack
           isScrollable
@@ -354,6 +348,6 @@ export function AdminTrashPage({
           </VStack>
         )}
       </Dialog>
-    </AdminShell>
+    </>
   );
 }

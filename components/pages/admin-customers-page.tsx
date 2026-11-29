@@ -52,7 +52,6 @@ import {
   normalizePhoneForWhatsApp,
   validatePaymentReference,
 } from '../../src/lib/booking-helpers';
-import { AdminShell } from './admin-shell';
 
 type CustomerRow = Record<string, unknown> & CustomerSummary;
 
@@ -62,7 +61,7 @@ export interface AdminCustomersPageProps {
 }
 
 export function AdminCustomersPage({
-  userEmail,
+  userEmail: _userEmail,
   initialCustomers,
 }: AdminCustomersPageProps) {
   const showToast = useToast();
@@ -438,12 +437,7 @@ export function AdminCustomersPage({
   ];
 
   return (
-    <AdminShell
-      userEmail={userEmail}
-      activeSection="customers"
-      title="Customers"
-      subtitle="Booking history, no-show counts, and private staff notes."
-    >
+    <>
       <HStack width="100%" hAlign="end">
         <TextInput
           label="Search customers"
@@ -858,6 +852,6 @@ export function AdminCustomersPage({
           </VStack>
         )}
       </Dialog>
-    </AdminShell>
+    </>
   );
 }

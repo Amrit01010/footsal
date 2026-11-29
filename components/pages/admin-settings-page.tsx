@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Bell, KeyRound, Mail } from 'lucide-react';
+import { Bell, KeyRound, LogOut, Mail } from 'lucide-react';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -24,7 +24,6 @@ import {
 } from '../../src/lib/admin-server';
 import { authClient } from '../../src/lib/auth-client';
 import { formatHour } from '../../src/lib/booking-helpers';
-import { AdminShell } from './admin-shell';
 
 interface EditableCourt {
   name: string;
@@ -92,6 +91,8 @@ export function AdminSettingsPage({
   const [isSavingNotifications, setIsSavingNotifications] = useState(false);
 
   const [isPasswordOpen, setIsPasswordOpen] = useState(false);
+  const [isSignOutOpen, setIsSignOutOpen] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -262,13 +263,18 @@ export function AdminSettingsPage({
     }
   };
 
+  const handleSignOut = async () => {
+    setIsSigningOut(true);
+    try {
+      await authClient.signOut();
+      window.location.href = '/login';
+    } finally {
+      setIsSigningOut(false);
+    }
+  };
+
   return (
-    <AdminShell
-      userEmail={userEmail}
-      activeSection="settings"
-      title="Settings"
-      subtitle="Configure court count, court names, and peak / off-peak pricing rules."
-    >
+    <>
       <VStack gap={6} width="100%" maxWidth={760}>
         <Card padding={6} width="100%" className="fc-stat-card">
           <VStack gap={5}>
@@ -459,6 +465,23 @@ export function AdminSettingsPage({
                 />
               </HStack>
             </HStack>
+
+            <Divider />
+
+            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3} width="100%">
+              <VStack gap={0.5}>
+                <Heading level={3}>Session</Heading>
+                <Text type="supporting" color="secondary">
+                  Signed in as {userEmail}.
+                </Text>
+              </VStack>
+              <Button
+                label="Sign out"
+                icon={<LogOut size={16} />}
+                variant="secondary"
+                onClick={() => setIsSignOutOpen(true)}
+              />
+            </HStack>
           </VStack>
         </Card>
       </VStack>
@@ -626,6 +649,43 @@ export function AdminSettingsPage({
           </HStack>
         </VStack>
       </Dialog>
-    </AdminShell>
+
+      <Dialog
+        isOpen={isSignOutOpen}
+        onOpenChange={(open) => {
+          if (!open && !isSigningOut) setIsSignOutOpen(false);
+        }}
+        purpose="form"
+        padding={6}
+        width={400}
+      >
+        <VStack gap={4}>
+          <DialogHeader
+            title="Sign out"
+            subtitle={`Sign out of ${userEmail}?`}
+            onOpenChange={(open) => {
+              if (!open && !isSigningOut) setIsSignOutOpen(false);
+            }}
+          />
+          <Text type="supporting" color="secondary">
+            You will need to sign in again to access the admin dashboard.
+          </Text>
+          <HStack gap={2} hAlign="end" width="100%">
+            <Button
+              label="Cancel"
+              variant="secondary"
+              isDisabled={isSigningOut}
+              onClick={() => setIsSignOutOpen(false)}
+            />
+            <Button
+              label="Sign out"
+              variant="destructive"
+              isLoading={isSigningOut}
+              onClick={handleSignOut}
+            />
+          </HStack>
+        </VStack>
+      </Dialog>
+    </>
   );
 }

@@ -1,36 +1,22 @@
+import {
+  formatPaymentMethod,
+  PAYMENT_METHOD_OPTIONS,
+  PAYMENT_REFERENCE_MAX_LENGTH,
+  PAYMENT_REFERENCE_MIN_LENGTH,
+  validatePaymentReference,
+  type PaymentMethod,
+} from './payment-constraints';
+
 export type BookingStatus = 'confirmed' | 'pending' | 'cancelled';
 export type PaymentStatus = 'paid' | 'unpaid' | 'advance_paid';
-export type PaymentMethod = 'cash' | 'fonepay' | 'bank';
-
-export const PAYMENT_METHOD_OPTIONS: Array<{
-  value: PaymentMethod;
-  label: string;
-}> = [
-  { value: 'cash', label: 'Cash' },
-  { value: 'fonepay', label: 'Fonepay' },
-  { value: 'bank', label: 'Bank' },
-];
-
-export function formatPaymentMethod(method: string): string {
-  if (method === 'fonepay') return 'Fonepay';
-  if (method === 'bank') return 'Bank';
-  if (method === 'cash') return 'Cash';
-  if (method === 'esewa') return 'eSewa';
-  if (method === 'khalti') return 'Khalti';
-  return method;
-}
-
-export function validatePaymentReference(
-  method: PaymentMethod,
-  reference?: string | null,
-): string | null {
-  if (method === 'cash') return null;
-  const trimmed = (reference ?? '').trim();
-  if (trimmed.length < 5 || trimmed.length > 10) {
-    return 'Reference number must be between 5 and 10 characters.';
-  }
-  return null;
-}
+export {
+  formatPaymentMethod,
+  PAYMENT_METHOD_OPTIONS,
+  PAYMENT_REFERENCE_MAX_LENGTH,
+  PAYMENT_REFERENCE_MIN_LENGTH,
+  validatePaymentReference,
+  type PaymentMethod,
+};
 
 export const HOURLY_RATE_NPR = 1500;
 export const START_HOUR = 6;
@@ -85,6 +71,8 @@ export interface BookingRecord {
   pregame_reminder_sent_at?: string | null;
   deleted_at?: string | null;
   deleted_by?: string | null;
+  membership_id?: number | null;
+  membership_hours_used?: number;
 }
 
 export function calculateBookingPrice(params: {

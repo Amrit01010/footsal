@@ -29,6 +29,8 @@ import { VStack } from '@astryxdesign/core/VStack';
 import type {
   BookingRecord,
   BookingStatus,
+  CustomerQuickMatch,
+  MembershipRecord,
   PaymentMethod,
   PaymentStatus,
 } from '../../../src/lib/admin-server';
@@ -92,6 +94,13 @@ interface BookingModalsProps {
   createSubmitted: boolean;
   createError: string | null;
   onCreate: () => void;
+  matchedMembership: MembershipRecord | null;
+  useMembershipHours: boolean;
+  onUseMembershipHoursChange: (use: boolean) => void;
+  totalMembershipHoursNeeded: number;
+  customerMatches: CustomerQuickMatch[];
+  customerSearchField: 'name' | 'phone' | null;
+  onSelectCustomerMatch: (match: CustomerQuickMatch) => void;
   // Block slot modal
   isBlockOpen: boolean;
   onBlockOpenChange: (open: boolean) => void;
@@ -189,6 +198,13 @@ export const BookingModals = memo(function BookingModals(
     createSubmitted,
     createError,
     onCreate,
+    matchedMembership,
+    useMembershipHours,
+    onUseMembershipHoursChange,
+    totalMembershipHoursNeeded,
+    customerMatches,
+    customerSearchField,
+    onSelectCustomerMatch,
     isBlockOpen,
     onBlockOpenChange,
     blockDate,
@@ -247,7 +263,11 @@ export const BookingModals = memo(function BookingModals(
         <VStack gap={3} width="100%" className="fc-dialog-shell">
           <DialogHeader
             title="New booking"
-            subtitle={`${formatDisplayDate(bookingDate)} · NPR ${modalTotalAmount}`}
+            subtitle={
+              useMembershipHours && matchedMembership
+                ? `${formatDisplayDate(bookingDate)} · Membership (${totalMembershipHoursNeeded} hrs)`
+                : `${formatDisplayDate(bookingDate)} · NPR ${modalTotalAmount}`
+            }
             onOpenChange={onCreateOpenChange}
           />
 
@@ -293,6 +313,13 @@ export const BookingModals = memo(function BookingModals(
               onTotalAmountChange={onTotalAmountChange}
               createSubmitted={createSubmitted}
               createError={createError}
+              matchedMembership={matchedMembership}
+              useMembershipHours={useMembershipHours}
+              onUseMembershipHoursChange={onUseMembershipHoursChange}
+              totalMembershipHoursNeeded={totalMembershipHoursNeeded}
+              customerMatches={customerMatches}
+              customerSearchField={customerSearchField}
+              onSelectCustomerMatch={onSelectCustomerMatch}
             />
           </VStack>
 
@@ -596,6 +623,13 @@ export const BookingModals = memo(function BookingModals(
                     {detailBooking.customer_phone}
                   </Text>
                 </VStack>
+                {detailBooking.membership_id &&
+                  (detailBooking.membership_hours_used ?? 0) > 0 && (
+                    <Badge
+                      label={`Membership · ${detailBooking.membership_hours_used} hrs`}
+                      variant="info"
+                    />
+                  )}
               </HStack>
               <HStack gap={1.5} vAlign="center">
                 <Button

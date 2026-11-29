@@ -7,7 +7,10 @@ export const Route = createFileRoute('/_protected')({
     if (!session.authenticated || !session.user) {
       throw redirect({ to: '/login' });
     }
-    return { user: session.user };
+    return {
+      user: session.user,
+      sideNavCollapsed: session.sideNavCollapsed,
+    };
   },
   component: ProtectedLayout,
 });
