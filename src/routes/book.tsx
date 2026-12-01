@@ -1,10 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { PublicBookingPage } from '../../components/pages/public-booking-page';
+import { getKathmanduNow } from '../lib/booking-helpers';
 import { getPublicAvailability } from '../lib/public-booking-server';
-
-function getTodayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 export const Route = createFileRoute('/book')({
   validateSearch: (search: Record<string, unknown>): { hour?: string } => ({
@@ -13,7 +10,7 @@ export const Route = createFileRoute('/book')({
         ? String(search.hour)
         : undefined,
   }),
-  loader: async () => getPublicAvailability({ data: getTodayIsoDate() }),
+  loader: async () => getPublicAvailability({ data: getKathmanduNow().todayIso }),
   component: BookRoute,
 });
 

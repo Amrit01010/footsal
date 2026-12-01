@@ -36,6 +36,7 @@ import {
   PAYMENT_METHOD_OPTIONS,
   validatePaymentReference,
 } from '../../../src/lib/booking-helpers';
+import { getUsableMembershipHours } from '../../../src/lib/membership-helpers';
 
 export interface SelectOptionItem {
   value: string;
@@ -359,29 +360,46 @@ export function BookingCreateFormFields({
         </div>
       </Grid>
 
-      {matchedMembership && (
-        <VStack gap={2} width="100%">
-          <Banner
-            status="info"
-            container="card"
-            title={`Active member: ${matchedMembership.member_name} (${matchedMembership.plan_name})`}
-            description={`${matchedMembership.hours_remaining} hrs remaining · Valid until ${matchedMembership.expiry_date}`}
-          />
-          <Switch
-            label={`Use membership hours (${totalMembershipHoursNeeded} hr${totalMembershipHoursNeeded === 1 ? '' : 's'} for this booking)`}
-            description={
-              matchedMembership.hours_remaining < totalMembershipHoursNeeded
-                ? `Not enough hours left (needs ${totalMembershipHoursNeeded} hrs, ${matchedMembership.hours_remaining} hrs remaining).`
-                : 'Hours are deducted when confirmed and returned if cancelled.'
-            }
-            value={useMembershipHours}
-            isDisabled={
-              matchedMembership.hours_remaining < totalMembershipHoursNeeded
-            }
-            onChange={onUseMembershipHoursChange}
-          />
-        </VStack>
-      )}
+      {matchedMembership &&
+        (() => {
+          const usableHours = getUsableMembershipHours(matchedMembership);
+          const isFullyUnpaid =
+            matchedMembership.payment_status === 'unpaid' && usableHours === 0;
+          const hasEnoughPaidHours = usableHours >= totalMembershipHoursNeeded;
+          return (
+            <VStack gap={2} width="100%">
+              <Banner
+                status={isFullyUnpaid ? 'warning' : 'info'}
+                container="card"
+                title={
+                  isFullyUnpaid
+                    ? `${matchedMembership.member_name} (${matchedMembership.plan_name}) — Unpaid: hours can't be used`
+                    : `Active member: ${matchedMembership.member_name} (${matchedMembership.plan_name})`
+                }
+                description={
+                  isFullyUnpaid
+                    ? `Unpaid: hours can't be used · ${matchedMembership.hours_remaining} hrs pending payment`
+                    : matchedMembership.unpaid_hours > 0
+                      ? `${usableHours} paid hrs available (${matchedMembership.unpaid_hours} hrs unpaid) · Valid until ${matchedMembership.expiry_date}`
+                      : `${usableHours} hrs remaining · Valid until ${matchedMembership.expiry_date}`
+                }
+              />
+              <Switch
+                label={`Use membership hours (${totalMembershipHoursNeeded} hr${totalMembershipHoursNeeded === 1 ? '' : 's'} for this booking)`}
+                description={
+                  isFullyUnpaid
+                    ? "Unpaid: hours can't be used."
+                    : !hasEnoughPaidHours
+                      ? `Not enough paid hours left (needs ${totalMembershipHoursNeeded} hrs, ${usableHours} paid hrs available).`
+                      : 'Hours are deducted when confirmed and returned if cancelled.'
+                }
+                value={useMembershipHours}
+                isDisabled={!hasEnoughPaidHours}
+                onChange={onUseMembershipHoursChange}
+              />
+            </VStack>
+          );
+        })()}
 
       <DateInput
         label="Booking date"

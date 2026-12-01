@@ -24,9 +24,11 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import {
+  cancelUnpaidMembership,
   createMembership,
   createMembershipPlan,
   getMembershipDetail,
+  markMembershipPaid,
   renewMembership,
   toggleMembershipPlanActive,
   updateMembershipPlan,
@@ -41,9 +43,11 @@ import {
   formatPaymentMethod,
   validatePaymentReference,
 } from '../../src/lib/booking-helpers';
+import { clearCustomerSearchCache } from '../../src/lib/customer-search-cache';
 import {
   getMembershipLifecycleStatus,
   getTodayIsoDate,
+  getUsableMembershipHours,
   MEMBERSHIP_PAYMENT_METHOD_OPTIONS,
   type MembershipLifecycleStatus,
 } from '../../src/lib/membership-helpers';
@@ -86,6 +90,12 @@ function getLedgerBadge(eventType: MembershipHourLedgerRecord['event_type']) {
   }
   if (eventType === 'returned') {
     return { label: 'Returned', variant: 'warning' as const };
+  }
+  if (eventType === 'expired') {
+    return { label: 'Expired', variant: 'error' as const };
+  }
+  if (eventType === 'cancelled') {
+    return { label: 'Cancelled', variant: 'error' as const };
   }
   if (eventType === 'renewed') {
     return { label: 'Renewed', variant: 'success' as const };
@@ -162,6 +172,18 @@ export function AdminMembershipsPage({
   const [renewPaymentRef, setRenewPaymentRef] = useState('');
   const [renewError, setRenewError] = useState<string | null>(null);
   const [isRenewing, setIsRenewing] = useState(false);
+
+  // Mark as paid modal state
+  const [isMarkPaidOpen, setIsMarkPaidOpen] = useState(false);
+  const [markPaidMethod, setMarkPaidMethod] =
+    useState<MembershipPaymentMethod>('cash');
+  const [markPaidRef, setMarkPaidRef] = useState('');
+  const [markPaidError, setMarkPaidError] = useState<string | null>(null);
+  const [isMarkingPaid, setIsMarkingPaid] = useState(false);
+
+  // Cancel unpaid modal state
+  const [isCancelUnpaidOpen, setIsCancelUnpaidOpen] = useState(false);
+  const [isCancellingUnpaid, setIsCancellingUnpaid] = useState(false);
 
   // Plan modal state
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
@@ -268,6 +290,7 @@ export function AdminMembershipsPage({
         },
       });
       setMemberships((prev) => [created, ...prev]);
+      clearCustomerSearchCache();
       setIsAddMemberOpen(false);
       showToast({
         body: `Added member "${created.member_name}".`,
@@ -352,6 +375,7 @@ export function AdminMembershipsPage({
           m.id === result.membership.id ? result.membership : m,
         ),
       );
+      clearCustomerSearchCache();
       setIsRenewOpen(false);
       showToast({
         body: `Renewed "${result.membership.member_name}" until ${result.membership.expiry_date}.`,
@@ -363,6 +387,91 @@ export function AdminMembershipsPage({
       );
     } finally {
       setIsRenewing(false);
+    }
+  };
+
+  const openMarkPaidModal = () => {
+    setMarkPaidMethod('cash');
+    setMarkPaidRef('');
+    setMarkPaidError(null);
+    setIsMarkPaidOpen(true);
+  };
+
+  const handleMarkPaid = async () => {
+    if (!selectedMember) return;
+    const refErr = validatePaymentReference(markPaidMethod, markPaidRef, true);
+    if (refErr) {
+      setMarkPaidError(refErr);
+      return;
+    }
+    setMarkPaidError(null);
+    setIsMarkingPaid(true);
+    try {
+      const result = await markMembershipPaid({
+        data: {
+          membership_id: selectedMember.id,
+          payment_method: markPaidMethod,
+          payment_reference: markPaidRef.trim() || undefined,
+        },
+      });
+      setSelectedMember(result.membership);
+      setDetailPayments(result.payments);
+      setDetailLedger(result.ledger);
+      setMemberships((prev) =>
+        prev.map((m) =>
+          m.id === result.membership.id ? result.membership : m,
+        ),
+      );
+      clearCustomerSearchCache();
+      setIsMarkPaidOpen(false);
+      showToast({
+        body: `Marked "${result.membership.member_name}" as paid.`,
+        uniqueID: `member-paid-${result.membership.id}`,
+      });
+    } catch (err) {
+      setMarkPaidError(
+        err instanceof Error ? err.message : 'Failed to mark membership paid.',
+      );
+    } finally {
+      setIsMarkingPaid(false);
+    }
+  };
+
+  const handleCancelUnpaid = async () => {
+    if (!selectedMember) return;
+    setIsCancellingUnpaid(true);
+    try {
+      const result = await cancelUnpaidMembership({
+        data: { membership_id: selectedMember.id },
+      });
+      setSelectedMember(result.membership);
+      setDetailPayments(result.payments);
+      setDetailLedger(result.ledger);
+      setMemberships((prev) =>
+        prev.map((m) =>
+          m.id === result.membership.id ? result.membership : m,
+        ),
+      );
+      clearCustomerSearchCache();
+      setIsCancelUnpaidOpen(false);
+      showToast({
+        body:
+          selectedMember.unpaid_kind === 'renewal'
+            ? `Cancelled unpaid renewal for "${result.membership.member_name}".`
+            : `Deactivated unpaid sign-up for "${result.membership.member_name}".`,
+        uniqueID: `member-cancel-unpaid-${result.membership.id}`,
+      });
+    } catch (err) {
+      showToast({
+        body:
+          err instanceof Error
+            ? err.message
+            : 'Failed to cancel unpaid membership.',
+        type: 'error',
+        uniqueID: `member-cancel-unpaid-err-${selectedMember.id}`,
+      });
+    } finally {
+      setIsCancellingUnpaid(false);
     }
   };
 
@@ -538,16 +647,29 @@ export function AdminMembershipsPage({
       key: 'hours_remaining',
       header: 'Hours left',
       align: 'end',
-      renderCell: (row) => (
-        <Text type="body" size="sm" weight="semibold">
-          {row.hours_remaining} / {row.plan_included_hours} hrs
-        </Text>
-      ),
+      renderCell: (row) => {
+        const usable = getUsableMembershipHours(row);
+        return (
+          <VStack gap={0.5} hAlign="end">
+            <Text type="body" size="sm" weight="semibold">
+              {usable} paid hrs
+            </Text>
+            {row.unpaid_hours > 0 && (
+              <Text type="supporting" color="secondary">
+                +{row.unpaid_hours}h unpaid
+              </Text>
+            )}
+          </VStack>
+        );
+      },
     },
     {
       key: 'status',
       header: 'Status',
       renderCell: (row) => {
+        if (!row.is_active) {
+          return <Badge label="Inactive" variant="neutral" />;
+        }
         const badge = getLifecycleBadge(
           getMembershipLifecycleStatus(row.expiry_date, todayIso),
         );
@@ -770,7 +892,7 @@ export function AdminMembershipsPage({
           if (!open && !isSavingMember) setIsAddMemberOpen(false);
         }}
         purpose="form"
-        padding={5}
+        padding={6}
         width={640}
         maxHeight="90dvh"
       >
@@ -942,15 +1064,19 @@ export function AdminMembershipsPage({
               gap={3}
             >
               <HStack gap={2} wrap="wrap" vAlign="center">
-                {(() => {
-                  const badge = getLifecycleBadge(
-                    getMembershipLifecycleStatus(
-                      selectedMember.expiry_date,
-                      todayIso,
-                    ),
-                  );
-                  return <Badge label={badge.label} variant={badge.variant} />;
-                })()}
+                {!selectedMember.is_active ? (
+                  <Badge label="Inactive" variant="neutral" />
+                ) : (
+                  (() => {
+                    const badge = getLifecycleBadge(
+                      getMembershipLifecycleStatus(
+                        selectedMember.expiry_date,
+                        todayIso,
+                      ),
+                    );
+                    return <Badge label={badge.label} variant={badge.variant} />;
+                  })()
+                )}
                 <Badge
                   label={
                     selectedMember.payment_status === 'paid' ? 'Paid' : 'Unpaid'
@@ -962,19 +1088,48 @@ export function AdminMembershipsPage({
                   }
                 />
                 <Text type="body" size="sm" weight="semibold">
-                  {selectedMember.hours_remaining} /{' '}
-                  {selectedMember.plan_included_hours} hrs left
+                  {getUsableMembershipHours(selectedMember)} paid hrs left
+                  {selectedMember.unpaid_hours > 0
+                    ? ` (+${selectedMember.unpaid_hours}h unpaid)`
+                    : ''}
                 </Text>
               </HStack>
 
-              <Button
-                label="Renew"
-                icon={<RefreshCw size={15} />}
-                variant="primary"
-                size="sm"
-                isDisabled={activePlans.length === 0}
-                onClick={openRenewModal}
-              />
+              <HStack gap={2} wrap="wrap">
+                {selectedMember.is_active &&
+                  selectedMember.payment_status === 'unpaid' && (
+                    <>
+                      <Button
+                        label="Mark as paid"
+                        variant="primary"
+                        size="sm"
+                        onClick={openMarkPaidModal}
+                      />
+                      <Button
+                        label="Cancel unpaid"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setIsCancelUnpaidOpen(true)}
+                      />
+                    </>
+                  )}
+                <Button
+                  label="Renew"
+                  icon={<RefreshCw size={15} />}
+                  variant={
+                    selectedMember.payment_status === 'unpaid'
+                      ? 'secondary'
+                      : 'primary'
+                  }
+                  size="sm"
+                  isDisabled={
+                    activePlans.length === 0 ||
+                    !selectedMember.is_active ||
+                    selectedMember.payment_status === 'unpaid'
+                  }
+                  onClick={openRenewModal}
+                />
+              </HStack>
             </HStack>
 
             <HStack gap={5} wrap="wrap" width="100%">
@@ -1122,6 +1277,128 @@ export function AdminMembershipsPage({
         )}
       </Dialog>
 
+      {/* Mark as Paid Dialog */}
+      <Dialog
+        isOpen={isMarkPaidOpen}
+        onOpenChange={(open) => {
+          if (!open && !isMarkingPaid) setIsMarkPaidOpen(false);
+        }}
+        purpose="form"
+        padding={6}
+        width={500}
+        maxHeight="65dvh"
+      >
+        {selectedMember && (
+          <VStack gap={3} width="100%" className="fc-dialog-shell">
+            <DialogHeader
+              title="Mark as paid"
+              subtitle={`${selectedMember.member_name} · ${selectedMember.unpaid_plan_name ?? selectedMember.plan_name} (Rs. ${(selectedMember.unpaid_amount_npr || selectedMember.plan_price_npr).toLocaleString()})`}
+              onOpenChange={(open) => {
+                if (!open && !isMarkingPaid) setIsMarkPaidOpen(false);
+              }}
+            />
+
+            <VStack gap={3} width="100%" className="fc-dialog-body">
+              <Text type="supporting" color="secondary">
+                {selectedMember.unpaid_kind === 'renewal'
+                  ? selectedMember.expiry_date < todayIso
+                    ? `Old membership expired on ${selectedMember.expiry_date}. Marking as paid removes any expired leftover paid hours and sets validity from today.`
+                    : `Marking as paid extends validity from ${selectedMember.expiry_date} and unlocks ${selectedMember.unpaid_hours} hrs.`
+                  : `Marking as paid activates ${selectedMember.unpaid_hours} hrs and calculates validity from ${todayIso > selectedMember.start_date ? todayIso : selectedMember.start_date}.`}
+              </Text>
+
+              <Selector
+                label="Payment method"
+                options={MEMBERSHIP_PAYMENT_METHOD_OPTIONS}
+                value={markPaidMethod}
+                onChange={(val) => {
+                  setMarkPaidMethod(val as MembershipPaymentMethod);
+                  if (markPaidError) setMarkPaidError(null);
+                }}
+                width="100%"
+              />
+
+              {markPaidMethod !== 'cash' && (
+                <TextInput
+                  label="Payment reference"
+                  description="5–10 characters (letters or numbers)"
+                  placeholder="e.g. FP123456"
+                  value={markPaidRef}
+                  onChange={(val) => {
+                    setMarkPaidRef(val);
+                    if (markPaidError) setMarkPaidError(null);
+                  }}
+                  isRequired
+                  width="100%"
+                />
+              )}
+
+              {markPaidError && (
+                <Banner status="error" container="card" title={markPaidError} />
+              )}
+            </VStack>
+
+            <HStack gap={2} hAlign="end" width="100%" className="fc-dialog-footer">
+              <Button
+                label="Cancel"
+                variant="secondary"
+                isDisabled={isMarkingPaid}
+                onClick={() => setIsMarkPaidOpen(false)}
+              />
+              <Button
+                label="Confirm payment"
+                variant="primary"
+                isLoading={isMarkingPaid}
+                onClick={handleMarkPaid}
+              />
+            </HStack>
+          </VStack>
+        )}
+      </Dialog>
+
+      {/* Cancel Unpaid Confirmation Dialog */}
+      <Dialog
+        isOpen={isCancelUnpaidOpen}
+        onOpenChange={(open) => {
+          if (!open && !isCancellingUnpaid) setIsCancelUnpaidOpen(false);
+        }}
+        purpose="form"
+        padding={6}
+        width={440}
+        maxHeight="65dvh"
+      >
+        {selectedMember && (
+          <VStack gap={4} width="100%">
+            <DialogHeader
+              title="Cancel unpaid balance"
+              subtitle={selectedMember.member_name}
+              onOpenChange={(open) => {
+                if (!open && !isCancellingUnpaid) setIsCancelUnpaidOpen(false);
+              }}
+            />
+            <Text type="supporting" color="secondary">
+              {selectedMember.unpaid_kind === 'renewal'
+                ? `This will remove only the ${selectedMember.unpaid_hours} unpaid renewal hours and keep the member's existing paid balance and expiry date.`
+                : 'This will deactivate the unpaid sign-up and zero out its unused hours while keeping all history records.'}
+            </Text>
+            <HStack gap={2} hAlign="end" width="100%">
+              <Button
+                label="Keep"
+                variant="secondary"
+                isDisabled={isCancellingUnpaid}
+                onClick={() => setIsCancelUnpaidOpen(false)}
+              />
+              <Button
+                label="Cancel unpaid"
+                variant="destructive"
+                isLoading={isCancellingUnpaid}
+                onClick={handleCancelUnpaid}
+              />
+            </HStack>
+          </VStack>
+        )}
+      </Dialog>
+
       {/* Renew Membership Dialog */}
       <Dialog
         isOpen={isRenewOpen}
@@ -1129,9 +1406,9 @@ export function AdminMembershipsPage({
           if (!open && !isRenewing) setIsRenewOpen(false);
         }}
         purpose="form"
-        padding={5}
-        width={640}
-        maxHeight="90dvh"
+        padding={6}
+        width={500}
+        maxHeight="65dvh"
       >
         {selectedMember && (
           <VStack gap={3} width="100%" className="fc-dialog-shell">
@@ -1228,7 +1505,7 @@ export function AdminMembershipsPage({
           if (!open && !isSavingPlan) setIsPlanModalOpen(false);
         }}
         purpose="form"
-        padding={5}
+        padding={6}
         width={640}
         maxHeight="90dvh"
       >

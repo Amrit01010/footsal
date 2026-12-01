@@ -148,3 +148,34 @@ export function buildWhatsAppReminderUrl(
 
   return `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
 }
+
+/** Return true if a booking is covered by membership hours rather than money payment. */
+export function isMembershipCoveredBooking(booking: {
+  membership_id?: number | null;
+  membership_hours_used?: number | null;
+}): boolean {
+  return (
+    booking.membership_id != null || (booking.membership_hours_used ?? 0) > 0
+  );
+}
+
+/** Return the current date (YYYY-MM-DD) and hour (0-23) in Asia/Kathmandu. */
+export function getKathmanduNow(): { todayIso: string; currentHour: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kathmandu',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const byType = new Map(parts.map((p) => [p.type, p.value]));
+  const y = byType.get('year') ?? '1970';
+  const m = byType.get('month') ?? '01';
+  const d = byType.get('day') ?? '01';
+  const h = Number(byType.get('hour') ?? '0');
+  return {
+    todayIso: `${y}-${m}-${d}`,
+    currentHour: Number.isFinite(h) ? h : 0,
+  };
+}

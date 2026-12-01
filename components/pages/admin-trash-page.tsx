@@ -19,6 +19,7 @@ import {
   restoreBooking,
   type BookingRecord,
 } from '../../src/lib/admin-server';
+import { clearCustomerSearchCache } from '../../src/lib/customer-search-cache';
 
 type TrashRow = Record<string, unknown> & BookingRecord;
 
@@ -54,6 +55,7 @@ export function AdminTrashPage({
   const handleRestore = async (booking: BookingRecord) => {
     try {
       await restoreBooking({ data: { id: booking.id } });
+      clearCustomerSearchCache();
       setBookings((prev) => prev.filter((item) => item.id !== booking.id));
       showToast({
         body: `Restored booking for ${booking.customer_name}`,
@@ -73,6 +75,7 @@ export function AdminTrashPage({
     setIsPurging(true);
     try {
       await permanentlyDeleteBooking({ data: { id: bookingToPurge.id } });
+      clearCustomerSearchCache();
       setBookings((prev) =>
         prev.filter((item) => item.id !== bookingToPurge.id),
       );
@@ -221,7 +224,7 @@ export function AdminTrashPage({
         padding={6}
         width={420}
       >
-        <VStack gap={4}>
+        <VStack gap={4} width="100%">
           <DialogHeader
             title="Permanently delete booking?"
             subtitle={
@@ -268,7 +271,7 @@ export function AdminTrashPage({
         width={640}
       >
         {detailBooking && (
-          <VStack gap={4}>
+          <VStack gap={4} width="100%">
             <DialogHeader
               title={detailBooking.customer_name}
               subtitle={`${detailBooking.court_name} · ${detailBooking.booking_date}`}

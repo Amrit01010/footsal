@@ -1,7 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { Bell, KeyRound, LogOut, Mail } from 'lucide-react';
+import {
+  Bell,
+  Check,
+  KeyRound,
+  LogOut,
+  Mail,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -11,24 +22,30 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
+} from '@astryxdesign/core/Table';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import {
-  saveCourtSettings,
+  createCourt,
+  deleteCourt,
   saveNotificationSettings,
+  savePricingSettings,
+  updateCourt,
   type CourtRecord,
   type NotificationSettings,
   type PricingConfig,
 } from '../../src/lib/admin-server';
 import { authClient } from '../../src/lib/auth-client';
 import { formatHour } from '../../src/lib/booking-helpers';
-
-interface EditableCourt {
-  name: string;
-  hourlyRate: number | null;
-}
 
 const HOUR_OPTIONS = Array.from({ length: 17 }, (_, i) => 6 + i).map((h) => {
   const f = formatHour(h);
@@ -62,20 +79,19 @@ export function AdminSettingsPage({
   const [peakEndHour, setPeakEndHour] = useState<number>(
     initialPricing.peakEndHour,
   );
-  const [courts, setCourts] = useState<EditableCourt[]>(
-    initialCourts.length > 0
-      ? initialCourts.map((c) => ({
-          name: c.name,
-          hourlyRate: c.hourly_rate ?? null,
-        }))
-      : [
-          { name: 'Court 1', hourlyRate: null },
-          { name: 'Court 2', hourlyRate: null },
-          { name: 'Court 3', hourlyRate: null },
-        ],
+  const [courts, setCourts] = useState<CourtRecord[]>(initialCourts);
+  const [isSavingPricing, setIsSavingPricing] = useState(false);
+
+  const [editingCourtId, setEditingCourtId] = useState<number | 'new' | null>(
+    null,
   );
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveSubmitted, setSaveSubmitted] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftRate, setDraftRate] = useState<number | undefined>(undefined);
+  const [draftSubmitted, setDraftSubmitted] = useState(false);
+  const [isSubmittingCourt, setIsSubmittingCourt] = useState(false);
+
+  const [courtToDelete, setCourtToDelete] = useState<CourtRecord | null>(null);
+  const [isDeletingCourt, setIsDeletingCourt] = useState(false);
 
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationSettings>(
@@ -100,39 +116,11 @@ export function AdminSettingsPage({
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [isSendingResetEmail, setIsSendingResetEmail] = useState(false);
 
-  const handleCountChange = (nextCount: number) => {
-    const clamped = Math.max(1, Math.min(12, Math.round(nextCount)));
-    setCourts((prev) => {
-      if (clamped === prev.length) return prev;
-      if (clamped < prev.length) return prev.slice(0, clamped);
-      const next = [...prev];
-      for (let i = prev.length; i < clamped; i++) {
-        next.push({ name: `Court ${i + 1}`, hourlyRate: null });
-      }
-      return next;
-    });
-  };
-
-  const handleSave = async () => {
-    setSaveSubmitted(true);
-    const cleaned = courts.map((c) => ({
-      name: c.name.trim(),
-      hourlyRate: c.hourlyRate,
-    }));
-    if (cleaned.some((c) => !c.name)) {
-      showToast({
-        body: 'Every court must have a name.',
-        type: 'error',
-        uniqueID: 'settings-validation',
-      });
-      return;
-    }
-
-    setIsSaving(true);
+  const handleSavePricing = async () => {
+    setIsSavingPricing(true);
     try {
-      const result = await saveCourtSettings({
+      const result = await savePricingSettings({
         data: {
-          courts: cleaned,
           hourlyRate,
           peakHourlyRate,
           peakStartHour,
@@ -143,24 +131,137 @@ export function AdminSettingsPage({
       setPeakHourlyRate(result.pricing.peakHourlyRate);
       setPeakStartHour(result.pricing.peakStartHour);
       setPeakEndHour(result.pricing.peakEndHour);
-      setCourts(
-        result.courts.map((c) => ({
-          name: c.name,
-          hourlyRate: c.hourly_rate ?? null,
-        })),
-      );
       showToast({
-        body: `Saved ${result.courts.length} courts & pricing rules.`,
-        uniqueID: 'settings-saved',
+        body: 'Saved pricing rules.',
+        uniqueID: 'pricing-saved',
       });
     } catch {
       showToast({
-        body: 'Failed to save court settings.',
+        body: 'Failed to save pricing rules.',
         type: 'error',
-        uniqueID: 'settings-save-error',
+        uniqueID: 'pricing-save-error',
       });
     } finally {
-      setIsSaving(false);
+      setIsSavingPricing(false);
+    }
+  };
+
+  const handleStartAddRow = () => {
+    setEditingCourtId('new');
+    setDraftName(`Court ${courts.length + 1}`);
+    setDraftRate(undefined);
+    setDraftSubmitted(false);
+  };
+
+  const handleStartEditRow = (court: CourtRecord) => {
+    setEditingCourtId(court.id);
+    setDraftName(court.name);
+    setDraftRate(court.hourly_rate ?? undefined);
+    setDraftSubmitted(false);
+  };
+
+  const handleCancelRow = () => {
+    setEditingCourtId(null);
+    setDraftName('');
+    setDraftRate(undefined);
+    setDraftSubmitted(false);
+  };
+
+  const handleSaveRow = async () => {
+    setDraftSubmitted(true);
+    const trimmedName = draftName.trim();
+    if (!trimmedName) {
+      showToast({
+        body: 'Court name is required.',
+        type: 'error',
+        uniqueID: 'court-validation',
+      });
+      return;
+    }
+
+    const cleanRate =
+      typeof draftRate === 'number' &&
+      Number.isFinite(draftRate) &&
+      draftRate > 0
+        ? Math.round(draftRate)
+        : null;
+
+    setIsSubmittingCourt(true);
+    try {
+      if (editingCourtId === 'new') {
+        const result = await createCourt({
+          data: { name: trimmedName, hourlyRate: cleanRate },
+        });
+        setCourts(result.courts);
+        handleCancelRow();
+        showToast({
+          body: `Added court "${trimmedName}".`,
+          uniqueID: 'court-created',
+        });
+      } else if (typeof editingCourtId === 'number') {
+        const result = await updateCourt({
+          data: { id: editingCourtId, name: trimmedName, hourlyRate: cleanRate },
+        });
+        setCourts(result.courts);
+        handleCancelRow();
+        showToast({
+          body: `Updated court "${trimmedName}".`,
+          uniqueID: 'court-updated',
+        });
+      }
+    } catch (error) {
+      showToast({
+        body:
+          error instanceof Error ? error.message : 'Failed to save court.',
+        type: 'error',
+        uniqueID: 'court-save-error',
+      });
+    } finally {
+      setIsSubmittingCourt(false);
+    }
+  };
+
+  const handleRequestDelete = (court: CourtRecord) => {
+    const activeBookings = court.booking_count ?? 0;
+    if (activeBookings > 0) {
+      showToast({
+        body: `Cannot delete "${court.name}" because it has ${activeBookings} active booking${activeBookings === 1 ? '' : 's'}.`,
+        type: 'error',
+        uniqueID: 'court-delete-restricted',
+      });
+      return;
+    }
+    if (courts.length <= 1) {
+      showToast({
+        body: 'At least one active court is required.',
+        type: 'error',
+        uniqueID: 'court-delete-last',
+      });
+      return;
+    }
+    setCourtToDelete(court);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!courtToDelete) return;
+    setIsDeletingCourt(true);
+    try {
+      const result = await deleteCourt({ data: { id: courtToDelete.id } });
+      setCourts(result.courts);
+      showToast({
+        body: `Deleted court "${courtToDelete.name}".`,
+        uniqueID: 'court-deleted',
+      });
+      setCourtToDelete(null);
+    } catch (error) {
+      showToast({
+        body:
+          error instanceof Error ? error.message : 'Failed to delete court.',
+        type: 'error',
+        uniqueID: 'court-delete-error',
+      });
+    } finally {
+      setIsDeletingCourt(false);
     }
   };
 
@@ -333,89 +434,288 @@ export function AdminSettingsPage({
               />
             </HStack>
 
-            <Divider />
-
-            <VStack gap={1}>
-              <Heading level={3}>Courts</Heading>
-              <Text type="supporting" color="secondary">
-                Set the number of active courts, names, and optional per-court
-                hourly overrides.
-              </Text>
-            </VStack>
-
-            <NumberInput
-              label="Number of courts"
-              description="Between 1 and 12 active courts"
-              value={courts.length}
-              onChange={handleCountChange}
-              min={1}
-              max={12}
-              step={1}
-              isIntegerOnly
-              hasNumberSteppers
-              width={210}
-            />
-
-            <VStack gap={3}>
-              {courts.map((court, index) => (
-                <HStack key={index} gap={3} wrap="wrap" vAlign="end">
-                  <TextInput
-                    label={`Court ${index + 1} name`}
-                    value={court.name}
-                    onChange={(value) =>
-                      setCourts((prev) =>
-                        prev.map((item, i) =>
-                          i === index ? { ...item, name: value } : item,
-                        ),
-                      )
-                    }
-                    placeholder={`Court ${index + 1}`}
-                    isRequired
-                    status={
-                      saveSubmitted && !court.name.trim()
-                        ? { type: 'error', message: 'Court name is required.' }
-                        : undefined
-                    }
-                    width={280}
-                  />
-                  <NumberInput
-                    label="Court override (NPR/hr)"
-                    placeholder="Use default"
-                    value={court.hourlyRate ?? undefined}
-                    onChange={(value) =>
-                      setCourts((prev) =>
-                        prev.map((item, i) =>
-                          i === index
-                            ? {
-                                ...item,
-                                hourlyRate:
-                                  typeof value === 'number' &&
-                                  Number.isFinite(value) &&
-                                  value > 0
-                                    ? value
-                                    : null,
-                              }
-                            : item,
-                        ),
-                      )
-                    }
-                    min={100}
-                    step={100}
-                    hasClear
-                    isIntegerOnly
-                    width={210}
-                  />
-                </HStack>
-              ))}
-            </VStack>
-
-            <HStack hAlign="end">
+            <HStack hAlign="end" width="100%">
               <Button
-                label="Save settings"
+                label="Save pricing"
                 variant="primary"
-                isLoading={isSaving}
-                onClick={handleSave}
+                isLoading={isSavingPricing}
+                onClick={handleSavePricing}
               />
+            </HStack>
+          </VStack>
+        </Card>
+
+        <Card padding={6} width="100%" className="fc-stat-card">
+          <VStack gap={4} width="100%">
+            <HStack
+              hAlign="between"
+              vAlign="center"
+              wrap="wrap"
+              gap={3}
+              width="100%"
+            >
+              <VStack gap={1}>
+                <Heading level={3}>Courts</Heading>
+                <Text type="supporting" color="secondary">
+                  Manage active courts, names, and optional per-court hourly
+                  overrides.
+                </Text>
+              </VStack>
+              <Badge
+                variant="info"
+                label={`Active courts: ${courts.length} / 12`}
+              />
+            </HStack>
+
+            <div style={{ width: '100%', overflowX: 'auto' }}>
+              <Table density="spacious" dividers="grid">
+                <TableHeader>
+                  <TableRow>
+                    <TableHeaderCell>#</TableHeaderCell>
+                    <TableHeaderCell>Court Name</TableHeaderCell>
+                    <TableHeaderCell>Override (NPR/hr)</TableHeaderCell>
+                    <TableHeaderCell>Bookings</TableHeaderCell>
+                    <TableHeaderCell>Actions</TableHeaderCell>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {courts.map((court, index) => {
+                    const isEditing = editingCourtId === court.id;
+                    const bookingCount = court.booking_count ?? 0;
+                    const isLockedByBookings = bookingCount > 0;
+                    const isLastCourt = courts.length <= 1;
+
+                    return (
+                      <TableRow key={court.id}>
+                        <TableCell>
+                          <Text type="supporting" color="secondary">
+                            {index + 1}
+                          </Text>
+                        </TableCell>
+                        <TableCell>
+                          {isEditing ? (
+                            <TextInput
+                              label={`Court ${index + 1} name`}
+                              isLabelHidden
+                              value={draftName}
+                              onChange={setDraftName}
+                              placeholder={`Court ${index + 1}`}
+                              isRequired
+                              status={
+                                draftSubmitted && !draftName.trim()
+                                  ? {
+                                      type: 'error',
+                                      message: 'Court name is required.',
+                                    }
+                                  : undefined
+                              }
+                              width="100%"
+                            />
+                          ) : (
+                            <Text weight="medium">{court.name}</Text>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          {isEditing ? (
+                            <NumberInput
+                              label="Court override (NPR/hr)"
+                              isLabelHidden
+                              placeholder="Use default"
+                              value={draftRate}
+                              onChange={(value) =>
+                                setDraftRate(
+                                  typeof value === 'number' &&
+                                    Number.isFinite(value) &&
+                                    value > 0
+                                    ? value
+                                    : undefined,
+                                )
+                              }
+                              min={100}
+                              step={100}
+                              hasClear
+                              isIntegerOnly
+                              width={170}
+                            />
+                          ) : (
+                            <Text
+                              type="supporting"
+                              color={
+                                court.hourly_rate ? 'primary' : 'secondary'
+                              }
+                            >
+                              {court.hourly_rate
+                                ? `NPR ${court.hourly_rate.toLocaleString()}`
+                                : 'Use default'}
+                            </Text>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={isLockedByBookings ? 'warning' : 'neutral'}
+                            label={`${bookingCount} ${bookingCount === 1 ? 'booking' : 'bookings'}`}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          {isEditing ? (
+                            <HStack gap={1} vAlign="center">
+                              <Button
+                                label="Save court"
+                                isIconOnly
+                                icon={<Check size={15} />}
+                                variant="primary"
+                                size="sm"
+                                isLoading={isSubmittingCourt}
+                                onClick={handleSaveRow}
+                              />
+                              <Button
+                                label="Cancel edit"
+                                isIconOnly
+                                icon={<X size={15} />}
+                                variant="secondary"
+                                size="sm"
+                                isDisabled={isSubmittingCourt}
+                                onClick={handleCancelRow}
+                              />
+                            </HStack>
+                          ) : (
+                            <HStack gap={1} vAlign="center">
+                              <Button
+                                label={`Edit ${court.name}`}
+                                isIconOnly
+                                icon={<Pencil size={15} />}
+                                variant="secondary"
+                                size="sm"
+                                isDisabled={editingCourtId !== null}
+                                onClick={() => handleStartEditRow(court)}
+                              />
+                              <span
+                                title={
+                                  isLockedByBookings
+                                    ? `Cannot delete: ${bookingCount} active booking${bookingCount === 1 ? '' : 's'}`
+                                    : isLastCourt
+                                      ? 'At least one active court is required'
+                                      : `Delete ${court.name}`
+                                }
+                              >
+                                <Button
+                                  label={`Delete ${court.name}`}
+                                  isIconOnly
+                                  icon={<Trash2 size={15} />}
+                                  variant="secondary"
+                                  size="sm"
+                                  isDisabled={
+                                    isLockedByBookings ||
+                                    isLastCourt ||
+                                    editingCourtId !== null
+                                  }
+                                  onClick={() => handleRequestDelete(court)}
+                                />
+                              </span>
+                            </HStack>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+
+                  {editingCourtId === 'new' && (
+                    <TableRow>
+                      <TableCell>
+                        <Text type="supporting" color="secondary">
+                          {courts.length + 1}
+                        </Text>
+                      </TableCell>
+                      <TableCell>
+                        <TextInput
+                          label="New court name"
+                          isLabelHidden
+                          value={draftName}
+                          onChange={setDraftName}
+                          placeholder={`Court ${courts.length + 1}`}
+                          isRequired
+                          status={
+                            draftSubmitted && !draftName.trim()
+                              ? {
+                                  type: 'error',
+                                  message: 'Court name is required.',
+                                }
+                              : undefined
+                          }
+                          width="100%"
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <NumberInput
+                          label="New court override (NPR/hr)"
+                          isLabelHidden
+                          placeholder="Use default"
+                          value={draftRate}
+                          onChange={(value) =>
+                            setDraftRate(
+                              typeof value === 'number' &&
+                                Number.isFinite(value) &&
+                                value > 0
+                                ? value
+                                : undefined,
+                            )
+                          }
+                          min={100}
+                          step={100}
+                          hasClear
+                          isIntegerOnly
+                          width={170}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="neutral" label="0 bookings" />
+                      </TableCell>
+                      <TableCell>
+                        <HStack gap={1} vAlign="center">
+                          <Button
+                            label="Save new court"
+                            isIconOnly
+                            icon={<Check size={15} />}
+                            variant="primary"
+                            size="sm"
+                            isLoading={isSubmittingCourt}
+                            onClick={handleSaveRow}
+                          />
+                          <Button
+                            label="Cancel new court"
+                            isIconOnly
+                            icon={<X size={15} />}
+                            variant="secondary"
+                            size="sm"
+                            isDisabled={isSubmittingCourt}
+                            onClick={handleCancelRow}
+                          />
+                        </HStack>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+
+            <HStack
+              hAlign="between"
+              vAlign="center"
+              wrap="wrap"
+              gap={2}
+              width="100%"
+            >
+              <Button
+                label="Add Row"
+                icon={<Plus size={15} />}
+                variant="secondary"
+                size="sm"
+                isDisabled={courts.length >= 12 || editingCourtId !== null}
+                onClick={handleStartAddRow}
+              />
+              <Text type="supporting" color="secondary">
+                Courts with active bookings cannot be deleted.
+              </Text>
             </HStack>
           </VStack>
         </Card>
@@ -659,7 +959,7 @@ export function AdminSettingsPage({
         padding={6}
         width={400}
       >
-        <VStack gap={4}>
+        <VStack gap={4} width="100%">
           <DialogHeader
             title="Sign out"
             subtitle={`Sign out of ${userEmail}?`}
@@ -682,6 +982,47 @@ export function AdminSettingsPage({
               variant="destructive"
               isLoading={isSigningOut}
               onClick={handleSignOut}
+            />
+          </HStack>
+        </VStack>
+      </Dialog>
+      <Dialog
+        isOpen={courtToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingCourt) setCourtToDelete(null);
+        }}
+        purpose="form"
+        padding={6}
+        width={420}
+      >
+        <VStack gap={4} width="100%">
+          <DialogHeader
+            title="Delete court"
+            subtitle={
+              courtToDelete
+                ? `Are you sure you want to delete "${courtToDelete.name}"?`
+                : ''
+            }
+            onOpenChange={(open) => {
+              if (!open && !isDeletingCourt) setCourtToDelete(null);
+            }}
+          />
+          <Text type="supporting" color="secondary">
+            This court has no active bookings and will be removed from the
+            schedule.
+          </Text>
+          <HStack gap={2} hAlign="end" width="100%">
+            <Button
+              label="Cancel"
+              variant="secondary"
+              isDisabled={isDeletingCourt}
+              onClick={() => setCourtToDelete(null)}
+            />
+            <Button
+              label="Delete court"
+              variant="destructive"
+              isLoading={isDeletingCourt}
+              onClick={handleConfirmDelete}
             />
           </HStack>
         </VStack>

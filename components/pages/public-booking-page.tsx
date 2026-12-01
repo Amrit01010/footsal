@@ -23,6 +23,7 @@ import {
   calculateBookingPrice,
   formatHour,
   formatHourRange,
+  getKathmanduNow,
   validatePaymentReference,
   type BlockedSlotRecord,
   type BookingRecord,
@@ -68,14 +69,32 @@ export function PublicBookingPage({
 }: PublicBookingPageProps) {
   const showToast = useToast();
 
+  const initialCourt = initialCourts[0] ?? 'Court 1';
   const parsedInitialHour = Number(initialStartHour);
-  const defaultStartHour =
+  const preferredInitialHour =
     Number.isInteger(parsedInitialHour) &&
     parsedInitialHour >= START_HOUR &&
     parsedInitialHour < END_HOUR
-      ? String(parsedInitialHour)
-      : '17';
-  const defaultEndHour = String(Math.min(END_HOUR, Number(defaultStartHour) + 1));
+      ? parsedInitialHour
+      : 17;
+  const isInitialHourAvailable = (hour: number) => {
+    const { todayIso, currentHour } = getKathmanduNow();
+    if (initialDate < todayIso || (initialDate === todayIso && hour <= currentHour)) {
+      return false;
+    }
+    const blocked = initialBlockedSlots.some(
+      (b) => b.court_name === initialCourt && hour >= b.start_hour && hour < b.end_hour,
+    );
+    const taken = initialTakenSlots.some(
+      (s) => s.court_name === initialCourt && hour >= s.start_hour && hour < s.end_hour,
+    );
+    return !blocked && !taken;
+  };
+  const resolvedInitialHour = isInitialHourAvailable(preferredInitialHour)
+    ? preferredInitialHour
+    : (HOURS.find(isInitialHourAvailable) ?? preferredInitialHour);
+  const defaultStartHour = String(resolvedInitialHour);
+  const defaultEndHour = String(Math.min(END_HOUR, resolvedInitialHour + 1));
 
   const [bookingDate, setBookingDate] = useState(initialDate);
   const [pricing, setPricing] = useState<PricingConfig>(initialPricing);
@@ -105,7 +124,13 @@ export function PublicBookingPage({
       hour: number,
       slots: PublicSlotBooking[] = takenSlots,
       blocks: BlockedSlotRecord[] = blockedSlots,
+      date: string = bookingDate,
     ) => {
+      const { todayIso, currentHour } = getKathmanduNow();
+      if (date < todayIso || (date === todayIso && hour <= currentHour)) {
+        return { taken: true, label: 'Past' };
+      }
+
       const blocked = blocks.find(
         (b) => b.court_name === court && hour >= b.start_hour && hour < b.end_hour,
       );
@@ -118,7 +143,7 @@ export function PublicBookingPage({
 
       return { taken: false, label: '' };
     },
-    [takenSlots, blockedSlots],
+    [takenSlots, blockedSlots, bookingDate],
   );
 
   const doesRangeConflict = useCallback(
@@ -151,18 +176,26 @@ export function PublicBookingPage({
       preferredStart: number,
       slots: PublicSlotBooking[],
       blocks: BlockedSlotRecord[],
+      date: string = bookingDate,
     ) => {
-      const isPreferredOpen = !getSlotStatus(court, preferredStart, slots, blocks)
-        .taken;
+      const isPreferredOpen = !getSlotStatus(
+        court,
+        preferredStart,
+        slots,
+        blocks,
+        date,
+      ).taken;
       const nextStart = isPreferredOpen
         ? preferredStart
-        : HOURS.find((h) => !getSlotStatus(court, h, slots, blocks).taken);
+        : HOURS.find(
+            (h) => !getSlotStatus(court, h, slots, blocks, date).taken,
+          );
       if (nextStart !== undefined) {
         setStartHour(String(nextStart));
         setEndHour(String(Math.min(END_HOUR, nextStart + 1)));
       }
     },
-    [getSlotStatus],
+    [getSlotStatus, bookingDate],
   );
 
   const handleDateChange = async (nextDate: string) => {
@@ -182,6 +215,7 @@ export function PublicBookingPage({
         Number(startHour),
         res.takenSlots,
         res.blockedSlots,
+        nextDate,
       );
     } catch {
       showToast({

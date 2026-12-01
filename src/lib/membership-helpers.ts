@@ -6,7 +6,13 @@ import {
 export type MembershipPaymentMethod = PaymentMethod;
 export type MembershipPaymentStatus = 'paid' | 'unpaid';
 export type MembershipPaymentKind = 'initial' | 'renewal';
-export type MembershipHourEventType = 'added' | 'renewed' | 'used' | 'returned';
+export type MembershipHourEventType =
+  | 'added'
+  | 'renewed'
+  | 'used'
+  | 'returned'
+  | 'expired'
+  | 'cancelled';
 export type MembershipLifecycleStatus = 'active' | 'expiring_soon' | 'expired';
 
 export const MEMBERSHIP_PAYMENT_METHOD_OPTIONS = PAYMENT_METHOD_OPTIONS;
@@ -35,6 +41,12 @@ export interface MembershipRecord {
   start_date: string;
   expiry_date: string;
   hours_remaining: number;
+  unpaid_hours: number;
+  unpaid_amount_npr: number;
+  unpaid_plan_name: string | null;
+  unpaid_validity_days: number | null;
+  unpaid_kind: MembershipPaymentKind | null;
+  is_active: boolean;
   payment_status: MembershipPaymentStatus;
   created_at: string;
   updated_at: string;
@@ -65,11 +77,22 @@ export interface MembershipHourLedgerRecord {
 }
 
 export function getTodayIsoDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kathmandu',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+export function getUsableMembershipHours(
+  member: Pick<
+    MembershipRecord,
+    'hours_remaining' | 'unpaid_hours' | 'is_active'
+  >,
+): number {
+  if (!member.is_active) return 0;
+  return Math.max(0, member.hours_remaining - (member.unpaid_hours ?? 0));
 }
 
 export function getMembershipLifecycleStatus(

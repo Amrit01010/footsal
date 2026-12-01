@@ -1,22 +1,20 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { LandingPage } from '../../components/pages/landing-page';
-import { END_HOUR, START_HOUR } from '../lib/booking-helpers';
+import { END_HOUR, START_HOUR, getKathmanduNow } from '../lib/booking-helpers';
 import { getPublicAvailability } from '../lib/public-booking-server';
 
 const FALLBACK_HOURS = [14, 16, 19, 20, 21];
 
-function getTodayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 export const Route = createFileRoute('/')({
   loader: async () => {
     try {
-      const avail = await getPublicAvailability({ data: getTodayIsoDate() });
+      const { todayIso, currentHour } = getKathmanduNow();
+      const avail = await getPublicAvailability({ data: todayIso });
       const courts = avail.courts.length > 0 ? avail.courts : ['Court 1'];
       const openHours: number[] = [];
 
       for (let hour = START_HOUR; hour < END_HOUR; hour++) {
+        if (hour <= currentHour) continue;
         const hasOpenCourt = courts.some((court) => {
           const isBlocked = avail.blockedSlots.some(
             (b) => b.court_name === court && hour >= b.start_hour && hour < b.end_hour,

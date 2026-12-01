@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Ban,
@@ -75,8 +75,14 @@ import {
   formatHour,
   formatHourRange,
   formatPaymentMethod,
+  isMembershipCoveredBooking,
   validatePaymentReference,
 } from '../../src/lib/booking-helpers';
+import {
+  clearCustomerSearchCache,
+  getCachedCustomerSearch,
+  setCachedCustomerSearch,
+} from '../../src/lib/customer-search-cache';
 import { useAdminHeaderActions } from './admin-shell';
 import { BookingModals } from './bookings/booking-modals';
 import { BookingSummaryCards } from './bookings/booking-summary-cards';
@@ -217,9 +223,6 @@ export function AdminBookingsPage({
   >(null);
   const [selectedCustomerMatch, setSelectedCustomerMatch] =
     useState<CustomerQuickMatch | null>(null);
-  const customerSearchCacheRef = useRef<Map<string, CustomerQuickMatch[]>>(
-    new Map(),
-  );
 
   const [isBlockOpen, setIsBlockOpen] = useState(false);
   const [blockDate, setBlockDate] = useState<string>(initialDate);
@@ -549,8 +552,7 @@ export function AdminBookingsPage({
       setCustomerMatches(alreadyExact ? [] : matches);
     };
 
-    const cacheKey = query.toLowerCase();
-    const cached = customerSearchCacheRef.current.get(cacheKey);
+    const cached = getCachedCustomerSearch(query);
     if (cached) {
       applyMatches(cached);
       return;
@@ -561,7 +563,7 @@ export function AdminBookingsPage({
         const matches = await searchCustomersForBooking({
           data: { query },
         });
-        customerSearchCacheRef.current.set(cacheKey, matches);
+        setCachedCustomerSearch(query, matches);
         applyMatches(matches);
       } catch {
         if (!cancelled) setCustomerMatches([]);
@@ -753,7 +755,7 @@ export function AdminBookingsPage({
       setMatchedMembership(null);
       setUseMembershipHours(false);
       setSelectedCustomerMatch(null);
-      customerSearchCacheRef.current.clear();
+      clearCustomerSearchCache();
       setIsCreateOpen(false);
       const count = isCustomRepeat
         ? customRepeatDates.length
@@ -889,6 +891,7 @@ export function AdminBookingsPage({
           prev.map((item) => (item.id === updated.id ? updated : item)),
         );
         setDetailBooking((prev) => (prev?.id === updated.id ? updated : prev));
+        clearCustomerSearchCache();
         showToast({
           body:
             updated.status === 'confirmed'
@@ -907,17 +910,27 @@ export function AdminBookingsPage({
     [showToast],
   );
 
-  const openPaymentModal = useCallback((booking: BookingRecord) => {
-    setPaymentTarget(booking);
-    setEditPayStatus(booking.payment_status);
-    setEditPayMethod(booking.payment_method);
-    setEditPayReference(booking.payment_reference ?? '');
-    setEditAmountPaid(
-      booking.amount_paid > 0 ? booking.amount_paid : booking.amount_total,
-    );
-    setEditPayRemark(booking.payment_remark ?? '');
-    setPaymentError(null);
-  }, []);
+  const openPaymentModal = useCallback(
+    (booking: BookingRecord) => {
+      if (isMembershipCoveredBooking(booking)) {
+        showToast({
+          body: 'Covered by membership.',
+          uniqueID: `booking-pay-membership-${booking.id}`,
+        });
+        return;
+      }
+      setPaymentTarget(booking);
+      setEditPayStatus(booking.payment_status);
+      setEditPayMethod(booking.payment_method);
+      setEditPayReference(booking.payment_reference ?? '');
+      setEditAmountPaid(
+        booking.amount_paid > 0 ? booking.amount_paid : booking.amount_total,
+      );
+      setEditPayRemark(booking.payment_remark ?? '');
+      setPaymentError(null);
+    },
+    [showToast],
+  );
 
   const handleSavePayment = useCallback(async () => {
     if (!paymentTarget) return;
@@ -965,6 +978,7 @@ export function AdminBookingsPage({
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
       setDetailBooking((prev) => (prev?.id === updated.id ? updated : prev));
+      clearCustomerSearchCache();
       setPaymentTarget(null);
       showToast({
         body: `Updated payment for ${updated.customer_name}`,
@@ -991,6 +1005,13 @@ export function AdminBookingsPage({
 
   const handleQuickCashPaid = useCallback(
     async (booking: BookingRecord) => {
+      if (isMembershipCoveredBooking(booking)) {
+        showToast({
+          body: 'Covered by membership.',
+          uniqueID: `booking-cash-membership-${booking.id}`,
+        });
+        return;
+      }
       try {
         const updated = await updateBookingPayment({
           data: {
@@ -1004,13 +1025,15 @@ export function AdminBookingsPage({
           prev.map((item) => (item.id === updated.id ? updated : item)),
         );
         setDetailBooking((prev) => (prev?.id === updated.id ? updated : prev));
+        clearCustomerSearchCache();
         showToast({
           body: `${updated.customer_name} marked paid in cash (NPR ${updated.amount_total})`,
           uniqueID: `booking-cash-${updated.id}`,
         });
-      } catch {
+      } catch (err) {
         showToast({
-          body: 'Could not mark paid in cash.',
+          body:
+            err instanceof Error ? err.message : 'Could not mark paid in cash.',
           type: 'error',
           uniqueID: 'booking-cash-error',
         });
@@ -1055,6 +1078,7 @@ export function AdminBookingsPage({
       setDetailBooking((prev) =>
         prev?.id === bookingToDelete.id ? null : prev,
       );
+      clearCustomerSearchCache();
       showToast({
         body: `Moved ${bookingToDelete.customer_name}’s booking to Trash`,
         uniqueID: `booking-delete-${bookingToDelete.id}`,
@@ -1149,6 +1173,17 @@ export function AdminBookingsPage({
         header: 'Payment',
         sortable: true,
         renderCell: (row) => {
+          if (isMembershipCoveredBooking(row)) {
+            return (
+              <VStack gap={0.5}>
+                <Badge variant="info" label="Covered by membership" />
+                <Text type="supporting" color="secondary">
+                  {row.membership_hours_used ?? 0} hr(s) used
+                </Text>
+              </VStack>
+            );
+          }
+
           const badge = getPaymentBadge(row.payment_status);
           const colorClass =
             row.payment_status === 'paid'
@@ -1222,7 +1257,8 @@ export function AdminBookingsPage({
                     ),
                   onClick: () => handleToggleStatus(row),
                 },
-                ...(row.payment_status !== 'paid'
+                ...(!isMembershipCoveredBooking(row) &&
+                row.payment_status !== 'paid'
                   ? [
                       {
                         id: 'cash',
@@ -1232,15 +1268,19 @@ export function AdminBookingsPage({
                       },
                     ]
                   : []),
-                {
-                  id: 'payment',
-                  label:
-                    row.payment_status === 'paid'
-                      ? 'Revert / edit payment'
-                      : 'Edit payment',
-                  icon: <Pencil size={16} />,
-                  onClick: () => openPaymentModal(row),
-                },
+                ...(!isMembershipCoveredBooking(row)
+                  ? [
+                      {
+                        id: 'payment',
+                        label:
+                          row.payment_status === 'paid'
+                            ? 'Revert / edit payment'
+                            : 'Edit payment',
+                        icon: <Pencil size={16} />,
+                        onClick: () => openPaymentModal(row),
+                      },
+                    ]
+                  : []),
                 {
                   id: 'reminder',
                   label: 'Send pre-game reminder',

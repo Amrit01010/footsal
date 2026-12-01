@@ -4,6 +4,7 @@ import {
   HOURLY_RATE_NPR,
   START_HOUR,
   calculateBookingPrice,
+  getKathmanduNow,
   validatePaymentReference,
   type BlockedSlotRecord,
   type BookingRecord,
@@ -185,9 +186,12 @@ export const createPublicBooking = createServerFn({ method: 'POST' })
       data.payment_method === 'cash'
         ? null
         : (data.payment_reference ?? '').trim() || null;
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const { todayIso, currentHour } = getKathmanduNow();
     if (data.booking_date < todayIso) {
       throw new Error('Cannot book a past date.');
+    }
+    if (data.booking_date === todayIso && data.start_hour <= currentHour) {
+      throw new Error('Cannot book a past time slot.');
     }
     if (data.end_hour <= data.start_hour) {
       throw new Error('Invalid booking duration.');

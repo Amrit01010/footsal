@@ -49,6 +49,7 @@ import {
 import {
   PAYMENT_METHOD_OPTIONS,
   formatHourRange,
+  isMembershipCoveredBooking,
   normalizePhoneForWhatsApp,
   validatePaymentReference,
 } from '../../src/lib/booking-helpers';
@@ -241,33 +242,36 @@ export function AdminCustomersPage({
 
   const handleSaveBookingEdit = async () => {
     if (!editingBooking) return;
-    const isRevertingPaid =
-      editingBooking.payment_status === 'paid' &&
-      (editPaymentStatus !== 'paid' ||
-        editPaymentMethod !== editingBooking.payment_method);
-    if (isRevertingPaid && !editBookingRemark.trim()) {
-      const msg =
-        'Remark is required when reverting or changing a paid booking.';
-      setEditBookingError(msg);
-      showToast({
-        body: msg,
-        type: 'error',
-        uniqueID: 'customer-booking-remark-required',
-      });
-      return;
-    }
-    const refErr = validatePaymentReference(
-      editPaymentMethod,
-      editPaymentReference,
-    );
-    if (refErr) {
-      setEditBookingError(refErr);
-      showToast({
-        body: refErr,
-        type: 'error',
-        uniqueID: 'customer-booking-ref-required',
-      });
-      return;
+    const coveredByMembership = isMembershipCoveredBooking(editingBooking);
+    if (!coveredByMembership) {
+      const isRevertingPaid =
+        editingBooking.payment_status === 'paid' &&
+        (editPaymentStatus !== 'paid' ||
+          editPaymentMethod !== editingBooking.payment_method);
+      if (isRevertingPaid && !editBookingRemark.trim()) {
+        const msg =
+          'Remark is required when reverting or changing a paid booking.';
+        setEditBookingError(msg);
+        showToast({
+          body: msg,
+          type: 'error',
+          uniqueID: 'customer-booking-remark-required',
+        });
+        return;
+      }
+      const refErr = validatePaymentReference(
+        editPaymentMethod,
+        editPaymentReference,
+      );
+      if (refErr) {
+        setEditBookingError(refErr);
+        showToast({
+          body: refErr,
+          type: 'error',
+          uniqueID: 'customer-booking-ref-required',
+        });
+        return;
+      }
     }
     setEditBookingError(null);
     setIsUpdatingBooking(true);
@@ -278,25 +282,27 @@ export function AdminCustomersPage({
           data: { id: editingBooking.id, status: editBookingStatus },
         });
       }
-      const nextPaid =
-        editPaymentStatus === 'paid'
-          ? editingBooking.amount_total
-          : editPaymentStatus === 'unpaid'
-            ? 0
-            : editAmountPaid;
-      latest = await updateBookingPayment({
-        data: {
-          id: editingBooking.id,
-          payment_status: editPaymentStatus,
-          payment_method: editPaymentMethod,
-          payment_reference:
-            editPaymentMethod === 'cash'
-              ? undefined
-              : editPaymentReference.trim(),
-          amount_paid: nextPaid,
-          remark: editBookingRemark.trim() || undefined,
-        },
-      });
+      if (!coveredByMembership) {
+        const nextPaid =
+          editPaymentStatus === 'paid'
+            ? editingBooking.amount_total
+            : editPaymentStatus === 'unpaid'
+              ? 0
+              : editAmountPaid;
+        latest = await updateBookingPayment({
+          data: {
+            id: editingBooking.id,
+            payment_status: editPaymentStatus,
+            payment_method: editPaymentMethod,
+            payment_reference:
+              editPaymentMethod === 'cash'
+                ? undefined
+                : editPaymentReference.trim(),
+            amount_paid: nextPaid,
+            remark: editBookingRemark.trim() || undefined,
+          },
+        });
+      }
       setHistory((prev) =>
         prev.map((item) => (item.id === editingBooking.id ? latest : item)),
       );
@@ -496,7 +502,7 @@ export function AdminCustomersPage({
         width={640}
       >
         {selected && (
-          <VStack gap={4}>
+          <VStack gap={4} width="100%">
             <DialogHeader
               title={selected.name}
               subtitle={`${selected.phone} · ${selected.total_bookings} bookings`}
@@ -563,22 +569,26 @@ export function AdminCustomersPage({
                           }
                           label={b.status}
                         />
-                        <Badge
-                          variant={
-                            b.payment_status === 'paid'
-                              ? 'success'
-                              : b.payment_status === 'advance_paid'
-                                ? 'warning'
-                                : 'neutral'
-                          }
-                          label={
-                            b.payment_status === 'paid'
-                              ? 'Paid'
-                              : b.payment_status === 'advance_paid'
-                                ? 'Adv'
-                                : 'Unpaid'
-                          }
-                        />
+                        {isMembershipCoveredBooking(b) ? (
+                          <Badge variant="info" label="Covered by membership" />
+                        ) : (
+                          <Badge
+                            variant={
+                              b.payment_status === 'paid'
+                                ? 'success'
+                                : b.payment_status === 'advance_paid'
+                                  ? 'warning'
+                                  : 'neutral'
+                            }
+                            label={
+                              b.payment_status === 'paid'
+                                ? 'Paid'
+                                : b.payment_status === 'advance_paid'
+                                  ? 'Adv'
+                                  : 'Unpaid'
+                            }
+                          />
+                        )}
                         <DropdownMenu
                           alignment="end"
                           renderTrigger={(triggerProps) => (
@@ -675,9 +685,10 @@ export function AdminCustomersPage({
         purpose="form"
         padding={6}
         width={440}
+        maxHeight="65dvh"
       >
         {editingBooking && (
-          <VStack gap={4}>
+          <VStack gap={4} width="100%">
             <DialogHeader
               title="Edit booking"
               subtitle={`${editingBooking.booking_date} · ${editingBooking.court_name} (${formatHourRange(editingBooking.start_hour, editingBooking.end_hour)})`}
@@ -698,66 +709,81 @@ export function AdminCustomersPage({
               ]}
               width="100%"
             />
-            <HStack gap={3} width="100%">
-              <Selector
-                label="Payment status"
-                value={editPaymentStatus}
-                onChange={(value) => {
-                  if (value) setEditPaymentStatus(value as PaymentStatus);
-                }}
-                options={[
-                  { value: 'unpaid', label: 'Unpaid' },
-                  { value: 'advance_paid', label: 'Advance paid' },
-                  { value: 'paid', label: 'Paid in full' },
-                ]}
-                width="100%"
-              />
-              <Selector
-                label="Payment method"
-                value={editPaymentMethod}
-                onChange={(value) => {
-                  if (value === 'cash' || value === 'fonepay' || value === 'bank') {
-                    setEditPaymentMethod(value);
-                    if (value === 'cash') setEditPaymentReference('');
-                    if (editBookingError) setEditBookingError(null);
-                  }
-                }}
-                options={PAYMENT_METHOD_OPTIONS}
-                width="100%"
-              />
-            </HStack>
-            {editPaymentMethod !== 'cash' && (
-              <TextInput
-                label="Reference number"
-                description="5–10 characters"
-                placeholder="e.g. FP123456"
-                value={editPaymentReference}
-                maxLength={10}
-                onChange={(val) => {
-                  setEditPaymentReference(val);
-                  if (editBookingError) setEditBookingError(null);
-                }}
-                isRequired
-                status={
-                  editBookingError &&
-                  editBookingError.toLowerCase().includes('reference')
-                    ? { type: 'error', message: editBookingError }
-                    : undefined
-                }
-                width="100%"
-              />
-            )}
-            {editPaymentStatus === 'advance_paid' && (
-              <NumberInput
-                label="Advance paid (NPR)"
-                value={editAmountPaid}
-                onChange={setEditAmountPaid}
-                min={0}
-                max={editingBooking.amount_total}
-                isIntegerOnly
-                hasNumberSteppers
-                width="100%"
-              />
+            {isMembershipCoveredBooking(editingBooking) ? (
+              <HStack gap={2} vAlign="center">
+                <Badge variant="info" label="Covered by membership" />
+                <Text type="supporting" color="secondary">
+                  Money payment cannot be edited for membership bookings.
+                </Text>
+              </HStack>
+            ) : (
+              <>
+                <HStack gap={3} width="100%">
+                  <Selector
+                    label="Payment status"
+                    value={editPaymentStatus}
+                    onChange={(value) => {
+                      if (value) setEditPaymentStatus(value as PaymentStatus);
+                    }}
+                    options={[
+                      { value: 'unpaid', label: 'Unpaid' },
+                      { value: 'advance_paid', label: 'Advance paid' },
+                      { value: 'paid', label: 'Paid in full' },
+                    ]}
+                    width="100%"
+                  />
+                  <Selector
+                    label="Payment method"
+                    value={editPaymentMethod}
+                    onChange={(value) => {
+                      if (
+                        value === 'cash' ||
+                        value === 'fonepay' ||
+                        value === 'bank'
+                      ) {
+                        setEditPaymentMethod(value);
+                        if (value === 'cash') setEditPaymentReference('');
+                        if (editBookingError) setEditBookingError(null);
+                      }
+                    }}
+                    options={PAYMENT_METHOD_OPTIONS}
+                    width="100%"
+                  />
+                </HStack>
+                {editPaymentMethod !== 'cash' && (
+                  <TextInput
+                    label="Reference number"
+                    description="5–10 characters"
+                    placeholder="e.g. FP123456"
+                    value={editPaymentReference}
+                    maxLength={10}
+                    onChange={(val) => {
+                      setEditPaymentReference(val);
+                      if (editBookingError) setEditBookingError(null);
+                    }}
+                    isRequired
+                    status={
+                      editBookingError &&
+                      editBookingError.toLowerCase().includes('reference')
+                        ? { type: 'error', message: editBookingError }
+                        : undefined
+                    }
+                    width="100%"
+                  />
+                )}
+                {editPaymentStatus === 'advance_paid' && (
+                  <NumberInput
+                    label="Advance paid (NPR)"
+                    value={editAmountPaid}
+                    onChange={setEditAmountPaid}
+                    min={0}
+                    max={editingBooking.amount_total}
+                    isIntegerOnly
+                    hasNumberSteppers
+                    width="100%"
+                  />
+                )}
+              </>
             )}
             <TextInput
               label="Remark"
@@ -803,9 +829,10 @@ export function AdminCustomersPage({
         purpose="form"
         padding={6}
         width={420}
+        maxHeight="65dvh"
       >
         {deletingBooking && (
-          <VStack gap={4}>
+          <VStack gap={4} width="100%">
             <DialogHeader
               title="Move booking to Trash"
               subtitle={`${deletingBooking.booking_date} · ${deletingBooking.court_name} (${formatHourRange(deletingBooking.start_hour, deletingBooking.end_hour)})`}

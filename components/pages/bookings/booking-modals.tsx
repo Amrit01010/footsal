@@ -38,6 +38,7 @@ import {
   PAYMENT_METHOD_OPTIONS,
   buildWhatsAppReminderUrl,
   formatHourRange,
+  isMembershipCoveredBooking,
 } from '../../../src/lib/booking-helpers';
 import {
   BookingCreateFormFields,
@@ -256,7 +257,7 @@ export const BookingModals = memo(function BookingModals(
         isOpen={isCreateOpen}
         onOpenChange={onCreateOpenChange}
         purpose="form"
-        padding={5}
+        padding={6}
         width={640}
         maxHeight="90dvh"
       >
@@ -346,7 +347,7 @@ export const BookingModals = memo(function BookingModals(
         padding={6}
         width={640}
       >
-        <VStack gap={4}>
+        <VStack gap={4} width="100%">
           <DialogHeader
             title="Block court slot"
             subtitle="Close a court for maintenance, holiday, or private event."
@@ -429,8 +430,9 @@ export const BookingModals = memo(function BookingModals(
           }
         }}
         purpose="form"
-        padding={5}
+        padding={6}
         width={380}
+        maxHeight="65dvh"
       >
         <VStack gap={3} width="100%">
           <DialogHeader
@@ -565,8 +567,9 @@ export const BookingModals = memo(function BookingModals(
         purpose="required"
         padding={6}
         width={420}
+        maxHeight="65dvh"
       >
-        <VStack gap={4}>
+        <VStack gap={4} width="100%">
           <DialogHeader
             title="Cancel booking?"
             subtitle={
@@ -714,82 +717,104 @@ export const BookingModals = memo(function BookingModals(
             <Divider />
 
             <VStack gap={3} width="100%">
-              <Card
-                padding={4}
-                width="100%"
-                className={
-                  detailBooking.payment_status === 'paid'
-                    ? 'fc-payment-box-paid'
-                    : detailBooking.payment_status === 'advance_paid'
-                      ? 'fc-payment-box-advance'
-                      : 'fc-payment-box-due'
-                }
-              >
-                <HStack hAlign="between" vAlign="center" gap={3} width="100%">
-                  <HStack gap={3} vAlign="center">
-                    <VStack
-                      className={
-                        detailBooking.payment_status === 'paid'
-                          ? 'fc-payment-paid'
-                          : detailBooking.payment_status === 'advance_paid'
-                            ? 'fc-payment-advance'
-                            : 'fc-payment-unpaid'
-                      }
-                    >
-                      {detailBooking.payment_status === 'paid' ? (
-                        <CheckCircle2 size={18} />
-                      ) : (
-                        <AlertCircle size={18} />
-                      )}
-                    </VStack>
-                    <VStack gap={0.5}>
-                      <HStack gap={2} vAlign="center">
-                        <Text type="body" weight="semibold">
-                          {detailBooking.payment_status === 'paid'
-                            ? `Paid · NPR ${detailBooking.amount_total.toLocaleString()}`
-                            : `Due · NPR ${Math.max(0, detailBooking.amount_total - detailBooking.amount_paid).toLocaleString()}`}
+              {isMembershipCoveredBooking(detailBooking) ? (
+                <Card padding={4} width="100%">
+                  <HStack hAlign="between" vAlign="center" gap={3} width="100%">
+                    <HStack gap={3} vAlign="center">
+                      <CheckCircle2 size={18} />
+                      <VStack gap={0.5}>
+                        <HStack gap={2} vAlign="center">
+                          <Text type="body" weight="semibold">
+                            Covered by membership
+                          </Text>
+                          <Badge variant="info" label="Membership" />
+                        </HStack>
+                        <Text type="supporting" color="secondary">
+                          {detailBooking.membership_hours_used ?? 0} hr(s)
+                          deducted from membership balance
                         </Text>
-                        <Badge
-                          variant={
-                            detailBooking.payment_status === 'paid'
-                              ? 'success'
-                              : detailBooking.payment_status === 'advance_paid'
-                                ? 'warning'
-                                : 'error'
-                          }
-                          label={
-                            detailBooking.payment_status === 'paid'
-                              ? 'Paid'
-                              : detailBooking.payment_status === 'advance_paid'
-                                ? 'Partial'
-                                : 'Unpaid'
-                          }
-                        />
-                      </HStack>
-                      <Text type="supporting" color="secondary">
-                        {detailBooking.payment_status === 'paid'
-                          ? `${formatPaymentMethod(detailBooking.payment_method)}, nothing left to collect`
-                          : detailBooking.payment_status === 'advance_paid'
-                            ? `NPR ${detailBooking.amount_paid.toLocaleString()} paid via ${formatPaymentMethod(detailBooking.payment_method)}`
-                            : 'Nothing paid yet'}
-                        {detailBooking.payment_reference
-                          ? ` · Ref: ${detailBooking.payment_reference}`
-                          : ''}
-                      </Text>
-                    </VStack>
+                      </VStack>
+                    </HStack>
                   </HStack>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    label={
-                      detailBooking.payment_status === 'paid'
-                        ? 'Edit'
-                        : 'Record payment'
-                    }
-                    onClick={() => onEditDetailPayment(detailBooking)}
-                  />
-                </HStack>
-              </Card>
+                </Card>
+              ) : (
+                <Card
+                  padding={4}
+                  width="100%"
+                  className={
+                    detailBooking.payment_status === 'paid'
+                      ? 'fc-payment-box-paid'
+                      : detailBooking.payment_status === 'advance_paid'
+                        ? 'fc-payment-box-advance'
+                        : 'fc-payment-box-due'
+                  }
+                >
+                  <HStack hAlign="between" vAlign="center" gap={3} width="100%">
+                    <HStack gap={3} vAlign="center">
+                      <VStack
+                        className={
+                          detailBooking.payment_status === 'paid'
+                            ? 'fc-payment-paid'
+                            : detailBooking.payment_status === 'advance_paid'
+                              ? 'fc-payment-advance'
+                              : 'fc-payment-unpaid'
+                        }
+                      >
+                        {detailBooking.payment_status === 'paid' ? (
+                          <CheckCircle2 size={18} />
+                        ) : (
+                          <AlertCircle size={18} />
+                        )}
+                      </VStack>
+                      <VStack gap={0.5}>
+                        <HStack gap={2} vAlign="center">
+                          <Text type="body" weight="semibold">
+                            {detailBooking.payment_status === 'paid'
+                              ? `Paid · NPR ${detailBooking.amount_total.toLocaleString()}`
+                              : `Due · NPR ${Math.max(0, detailBooking.amount_total - detailBooking.amount_paid).toLocaleString()}`}
+                          </Text>
+                          <Badge
+                            variant={
+                              detailBooking.payment_status === 'paid'
+                                ? 'success'
+                                : detailBooking.payment_status === 'advance_paid'
+                                  ? 'warning'
+                                  : 'error'
+                            }
+                            label={
+                              detailBooking.payment_status === 'paid'
+                                ? 'Paid'
+                                : detailBooking.payment_status === 'advance_paid'
+                                  ? 'Partial'
+                                  : 'Unpaid'
+                            }
+                          />
+                        </HStack>
+                        <Text type="supporting" color="secondary">
+                          {detailBooking.payment_status === 'paid'
+                            ? `${formatPaymentMethod(detailBooking.payment_method)}, nothing left to collect`
+                            : detailBooking.payment_status === 'advance_paid'
+                              ? `NPR ${detailBooking.amount_paid.toLocaleString()} paid via ${formatPaymentMethod(detailBooking.payment_method)}`
+                              : 'Nothing paid yet'}
+                          {detailBooking.payment_reference
+                            ? ` · Ref: ${detailBooking.payment_reference}`
+                            : ''}
+                        </Text>
+                      </VStack>
+                    </HStack>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      label={
+                        detailBooking.payment_status === 'paid'
+                          ? 'Edit'
+                          : 'Record payment'
+                      }
+                      onClick={() => onEditDetailPayment(detailBooking)}
+                    />
+                  </HStack>
+                </Card>
+              )}
 
               <HStack hAlign="between" vAlign="center" gap={2} width="100%">
                 <HStack gap={2} vAlign="center">
